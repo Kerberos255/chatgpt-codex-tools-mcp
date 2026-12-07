@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.6
+
+- Support Gemini Connected Apps through Tailscale Funnel by accepting Google's six documented HTTPS OAuth callback variants. Existing ChatGPT and loopback OAuth checks remain unchanged.
+- Document Gemini setup and cover grouped registration and rejected callback formats in regression tests.
+
 ## v0.6.5
 
 - Harden the local MCP HTTP listener and review-mode executable checks.

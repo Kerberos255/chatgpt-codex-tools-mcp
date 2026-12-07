@@ -123,6 +123,10 @@ Tailscale Funnel 属于公网入口。首次启用 Funnel 可能需要 tailnet �
 
 两种模式下 MCP 服务本身都继续只绑定 `127.0.0.1`。
 
+### 用 Tailscale Funnel 连接 Gemini
+
+在 Gemini 的[自定义关联应用](https://support.google.com/gemini/answer/17209137)中，填入同一个以 `/mcp` 结尾的 Funnel HTTPS 地址，Client ID 和 Client secret 留空以使用自动注册。授权前核对 OAuth 网关地址和它提供的工具。Gemini 可以调用该服务器已启用的工具，包括配置允许的写入或命令执行工具。仅对外开放 OAuth 网关，不直接暴露 MCP 端口；Gemini 不能复用 OpenAI Secure MCP Tunnel。
+
 ## 手动安装（Windows、macOS、Linux）
 
 ```bash
