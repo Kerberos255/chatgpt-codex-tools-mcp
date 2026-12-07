@@ -1,6 +1,6 @@
 {
   "name": "chatgpt-codex-tools-mcp",
-  "version": "0.6.6",
+  "version": "0.7.0",
   "description": "Codex-style local workspace tools exposed to ChatGPT through MCP.",
   "repository": {
     "type": "git",

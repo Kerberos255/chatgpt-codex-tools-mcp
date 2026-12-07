@@ -196,7 +196,13 @@ Streamable HTTP 端点现在采用无状态模式：每个请求都会创建新�
 | Web | `web` | 可选 `search` 和公共 HTTP `fetch`。 |
 | Capture | `screenshot` | Windows 桌面、显示器、窗口或区域截图，直接返回 PNG 图片内容。 |
 
-公开 MCP 接口固定收敛为这 9 个工具。Web / SQLite 未启用时对应 action 会明确报未启用；当前状态统一看 `local_status`。
+上面 9 个工具仍默认列出。Web / SQLite 的对应操作需单独启用，可用 `local_status` 查看状态。
+
+Windows 可选 `ui_inspect`（读取界面控件树，可附截图）和 `ui_act`（向核对过的前台窗口发送输入，仅 full 模式可用）。分别使用 `ui.inspectEnabled` / `ui.actEnabled`，或 `CTM_UI_INSPECT` / `CTM_UI_ACT` 开启；默认都关闭，只在受信任的桌面和连接上启用。静态网页抓取不变，浏览器渲染在没有经过验证的独立网络隔离时不可用。
+
+`exec(action="read")` 支持 `waitMs`（最多 30,000 毫秒）和可选 `untilText`，在保留的标准输出或错误输出中区分大小写匹配文本。旧 `untilPattern` 只兼容普通标记，含标点的标记请改用 `untilText`；不再执行正则。
+
+SQLite 的 `schema` 分页返回。把 `nextOffset` 传给下一次的 `schemaOffset`，或用 `schemaTable` 查看单表或视图。超大的 SQL 定义会注明省略，不输出不完整的 SQL。
 
 ## 推荐工作流
 

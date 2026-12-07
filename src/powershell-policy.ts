@@ -1,3 +1,4 @@
+import { ToolInputError } from "./diagnostics.js";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { assertNotDenied, isInsideRoot } from "./paths.js";
@@ -72,7 +73,7 @@ function inspectScriptFile(path: string, context: PowerShellPolicyContext): void
     try { return realpathSync(root); } catch { return resolve(root); }
   });
   if (!roots.some(root => isInsideRoot(file, root))) {
-    throw new Error("PowerShell script is outside configured allowed roots.");
+    throw new ToolInputError("PowerShell script is outside configured allowed roots.");
   }
   const matchingRoot = roots.find(root => isInsideRoot(file, root))!;
   assertNotDenied(file, matchingRoot, context.denyGlobs ?? []);

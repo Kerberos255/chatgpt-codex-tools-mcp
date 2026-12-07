@@ -183,9 +183,9 @@ test("CI and release workflows include validation and package gates", () => {
 });
 
 
-test("server exposes exactly the compact nine-tool surface", () => {
+test("server keeps the compact tools and opt-in desktop methods", () => {
   const server = readFileSync(join(repoRoot, "src", "server.ts"), "utf8");
-  const tools = [...server.matchAll(/server\.registerTool\(\s*["']([^"']+)["']/g)].map((match) => match[1]);
+  const tools = [...server.matchAll(/registerTool\(\s*["']([^"']+)["']/g)].map((match) => match[1]);
   assert.deepEqual(tools, [
     "local_status",
     "open_workspace",
@@ -195,6 +195,8 @@ test("server exposes exactly the compact nine-tool surface", () => {
     "exec",
     "sqlite",
     "web",
+    "ui_inspect",
+    "ui_act",
     "screenshot",
   ]);
   for (const retired of [
@@ -247,11 +249,11 @@ test("screenshot tool returns MCP image content and keeps Windows capture fallba
 });
 
 
-test("all nine MCP tools declare output schemas", () => {
+test("all MCP tools declare output schemas", () => {
   const server = readFileSync(join(repoRoot, "src", "server.ts"), "utf8");
-  const outputSchemas = [...server.matchAll(/\boutputSchema:/g)];
-  assert.equal(outputSchemas.length, 9);
-  for (const name of ["localStatusOutputSchema", "filesOutputSchema", "gitOutputSchema", "editOutputSchema", "execOutputSchema", "sqliteOutputSchema", "webOutputSchema", "screenshotOutputSchema"]) {
+  const outputSchemas = [...server.matchAll(/^\s+outputSchema:/gm)];
+  assert.equal(outputSchemas.length, 11);
+  for (const name of ["localStatusOutputSchema", "filesOutputSchema", "gitOutputSchema", "editOutputSchema", "execOutputSchema", "sqliteOutputSchema", "webOutputSchema", "uiInspectOutputSchema", "uiActOutputSchema", "screenshotOutputSchema"]) {
     assert.equal(server.includes(name), true, `${name} must remain wired`);
   }
 });

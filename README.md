@@ -201,9 +201,23 @@ The Streamable HTTP endpoint is stateless: each request gets a fresh transport a
 | Web | `web` | Optional `search` and public HTTP `fetch`. |
 | Capture | `screenshot` | Windows `desktop`, `monitor`, `window`, or `region` capture; returns PNG image content directly. |
 
-The public MCP surface is intentionally kept to these nine tools. Web and SQLite
-actions report a clear disabled error when their feature is off; `local_status`
-shows the current configuration.
+The nine tools above remain available by default. Web and SQLite actions require
+their respective configuration; `local_status` shows the current configuration.
+
+Optional Windows desktop tools: `ui_inspect` reads the UI Automation tree and can
+return a screenshot. `ui_act` sends input to a checked foreground window and is
+available only in full mode. Enable them separately via `ui.inspectEnabled` /
+`ui.actEnabled` (or `CTM_UI_INSPECT` / `CTM_UI_ACT`). Both default to off.
+Enable only on a trusted desktop and connection. Static web fetch is unchanged;
+browser rendering is unavailable without a verified network-isolation backend.
+
+With `exec(action="read")`, use `waitMs` (up to 30,000) and optional `untilText` for a
+case-sensitive substring of retained stdout or stderr. Legacy `untilPattern` accepts
+plain markers only; use `untilText` for punctuation. Neither field executes a regex.
+
+SQLite `schema` returns a bounded page. Pass `nextOffset` as `schemaOffset` to
+continue, or specify `schemaTable` to focus on one table or view. Oversized SQL
+definitions are marked as omitted rather than returned as incomplete SQL.
 
 ## Recommended workflow
 

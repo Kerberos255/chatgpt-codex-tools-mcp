@@ -1,8 +1,9 @@
+import { ToolInputError } from "./diagnostics.js";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { realpath } from "node:fs/promises";
 import { createGlobMatcher, type GlobMatcher } from "./globs.js";
 
-export class AccessDeniedError extends Error {
+export class AccessDeniedError extends ToolInputError {
   constructor(message: string) { super(message); this.name = "AccessDeniedError"; }
 }
 

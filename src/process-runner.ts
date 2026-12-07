@@ -1,3 +1,4 @@
+import { ToolInputError } from "./diagnostics.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { truncateUtf8 } from "./text.js";
@@ -33,12 +34,12 @@ export function assertProcessAllowed(
   if (!exe) throw new Error("Empty process command.");
   if (accessMode === "review" &&
       (command !== command.trim() || command === "." || command === ".." || /[\\/:]/.test(command))) {
-    throw new Error("Review mode only allows bare executable names without paths.");
+    throw new ToolInputError("Review mode only allows bare executable names without paths.");
   }
   if (powerShellExecutables.has(exe)) {
     if (accessMode === "review") {
       if (args.length === 1 && ["-version", "-v", "-help", "-?"].includes(args[0].toLowerCase())) return;
-      throw new Error("PowerShell commands require full access mode; review mode only allows -Version or -Help.");
+      throw new ToolInputError("PowerShell commands require full access mode; review mode only allows -Version or -Help.");
     }
     assertPowerShellAllowed(args, context);
     return;
@@ -69,7 +70,7 @@ export function assertProcessAllowed(
     if (args.length === 1 && ["--version", "-v", "-V"].includes(args[0])) return;
   }
   if (["pytest", "pytest.exe", "rg", "rg.exe", "grep", "grep.exe", "where", "where.exe"].includes(exe)) return;
-  throw new Error("Process command is not in the review-mode allowlist.");
+  throw new ToolInputError("Process command is not in the review-mode allowlist.");
 }
 
 export function resolveProcessCommand(command: string, args: string[]): { command: string; args: string[] } {

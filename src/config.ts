@@ -21,6 +21,10 @@ export interface Config {
   searxngUrl: string;
   webMaxBytes: number;
   webTimeoutMs: number;
+  webBrowserPath: string;
+  webBrowserEnabled: boolean;
+  uiInspectEnabled: boolean;
+  uiActEnabled: boolean;
   sqliteToolsEnabled: boolean;
   sqliteAllowedDbs: string[];
   sqliteMaxRows: number;
@@ -29,10 +33,13 @@ export interface Config {
 interface FileConfig {
   mcp?: Record<string, unknown>;
   web?: Record<string, unknown>;
+  ui?: Record<string, unknown>;
   sqlite?: Record<string, unknown>;
 }
 
 const defaultDenyGlobs = [
+  "**/.tailscale-owner-token",
+  "**/.tailscale-oauth-token-state.json",
   "**/.env",
   "**/.env.*",
   "**/id_rsa",
@@ -50,6 +57,7 @@ export function loadConfig(env = process.env): Config {
   const fileConfig = readFileConfig(firstConfigured(env.CTM_CONFIG_PATH, env.CONFIG_PATH, resolve(process.cwd(), "config.json")));
   const mcpConfig = fileConfig.mcp ?? {};
   const webConfig = fileConfig.web ?? {};
+  const uiConfig = fileConfig.ui ?? {};
   const sqliteConfig = fileConfig.sqlite ?? {};
   const port = parseInteger(firstConfigured(env.PORT, mcpConfig.port), 3333, "PORT");
   const checkHost = parseHostCheck(firstConfigured(env.CTM_HTTP_GUARD, mcpConfig.httpGuardEnabled));
@@ -75,6 +83,10 @@ export function loadConfig(env = process.env): Config {
     searxngUrl: parseString(firstConfigured(env.CTM_SEARXNG_URL, webConfig.searxngUrl), ""),
     webMaxBytes: parseInteger(firstConfigured(env.CTM_WEB_MAX_BYTES, webConfig.maxBytes), 200_000, "CTM_WEB_MAX_BYTES"),
     webTimeoutMs: parseInteger(firstConfigured(env.CTM_WEB_TIMEOUT_MS, webConfig.timeoutMs), 15_000, "CTM_WEB_TIMEOUT_MS"),
+    webBrowserEnabled: parseBoolean(firstConfigured(env.CTM_WEB_BROWSER, webConfig.browserEnabled)),
+    uiInspectEnabled: parseBoolean(firstConfigured(env.CTM_UI_INSPECT, uiConfig.inspectEnabled)),
+    uiActEnabled: parseBoolean(firstConfigured(env.CTM_UI_ACT, uiConfig.actEnabled)),
+    webBrowserPath: parseString(firstConfigured(env.CTM_WEB_BROWSER_PATH, webConfig.browserPath), ""),
     sqliteToolsEnabled: parseBoolean(firstConfigured(env.CTM_SQLITE_TOOLS, sqliteConfig.enabled)),
     sqliteAllowedDbs: parseOptionalPathList(firstConfigured(env.CTM_SQLITE_ALLOWED_DBS, sqliteConfig.allowedDbs)),
     sqliteMaxRows: parseInteger(firstConfigured(env.CTM_SQLITE_MAX_ROWS, sqliteConfig.maxRows), 100, "CTM_SQLITE_MAX_ROWS"),

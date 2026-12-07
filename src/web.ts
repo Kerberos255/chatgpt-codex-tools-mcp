@@ -1,9 +1,18 @@
+import { ToolInputError } from "./diagnostics.js";
 import { Agent } from "undici";
 import { validatePublicUrl, createPinnedAgent } from "./public-fetch-policy.js";
 import { formatFetchedBody, type FetchFormat } from "./html-text.js";
+import { isBrowserRenderingAvailable, webFetchBrowser, type BrowserWaitUntil } from "./web-browser.js";
 import { createRequire } from "node:module";
 const packageVersion = (createRequire(import.meta.url)("../package.json") as { version: string }).version;
 import type { Config } from "./config.js";
+
+export type FetchRenderMode = "static" | "browser";
+
+export interface FetchOptions {
+  render?: FetchRenderMode;
+  waitUntil?: BrowserWaitUntil;
+}
 
 export interface SearchResult {
   title: string;
@@ -19,6 +28,7 @@ export interface FetchResult {
   title: string;
   text: string;
   truncated: boolean;
+  renderMode: FetchRenderMode;
 }
 
 export function webStatus(config: Config) {
@@ -32,8 +42,9 @@ export function webStatus(config: Config) {
       methods: ["GET"],
       protocols: ["http", "https"],
       credentials: "not sent",
-      privateNetworkTargets: 'blocked for web(action="fetch")',
+      privateNetworkTargets: "static requests use a verified, pinned address; browser mode requires independently restricted network egress",
       redirects: "checked before each hop",
+      renderModes: config.webToolsEnabled && config.webBrowserEnabled && isBrowserRenderingAvailable() ? ["static", "browser"] : ["static"],
     },
   };
 }
@@ -65,8 +76,20 @@ export async function webSearch(config: Config, query: string, limit: number): P
   }));
 }
 
-export async function webFetch(config: Config, inputUrl: string, format: FetchFormat = "raw"): Promise<FetchResult> {
+export async function webFetch(
+  config: Config,
+  inputUrl: string,
+  format: FetchFormat = "raw",
+  options: FetchOptions = {},
+): Promise<FetchResult> {
   ensureWebToolsEnabled(config);
+  const render = options.render ?? "static";
+  if (render === "browser") {
+    if (!config.webBrowserEnabled) {
+      throw new ToolInputError("Browser rendering is disabled. Use static mode unless the server owner explicitly enables it on a network-isolated instance.");
+    }
+    return webFetchBrowser(config, inputUrl, format, options.waitUntil ?? "networkidle");
+  }
   return withAbortDeadline(config.webTimeoutMs, async signal => {
     let target = await validatePublicUrl(inputUrl);
     for (let redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
@@ -96,6 +119,7 @@ export async function webFetch(config: Config, inputUrl: string, format: FetchFo
           title: extractTitle(source),
           text,
           truncated: body.truncated,
+          renderMode: "static",
         };
       } finally {
         dispatcher.destroy();
@@ -107,7 +131,7 @@ export async function webFetch(config: Config, inputUrl: string, format: FetchFo
 
 function ensureWebToolsEnabled(config: Config): void {
   if (!config.webToolsEnabled) {
-    throw new Error("Web tools are disabled. Set CTM_WEB_TOOLS=1 to enable them.");
+    throw new ToolInputError("Web tools are disabled. Set CTM_WEB_TOOLS=1 to enable them.");
   }
 }
 

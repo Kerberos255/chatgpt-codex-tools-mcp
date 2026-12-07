@@ -1,4 +1,5 @@
 import http from "node:http";
+import { diagnosticCode, requestId, requestIdHeader } from "./diagnostics.js";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import express from "express";
@@ -45,14 +46,20 @@ const auth = requireBearerAuth({
 });
 
 app.all("/mcp", auth, (req, res) => {
+  const id = requestId();
+  const start = Date.now();
   const headers: http.OutgoingHttpHeaders = { ...req.headers };
   for (const name of ["authorization", "connection", "proxy-connection", "keep-alive", "upgrade", "te", "trailer", "transfer-encoding"]) {
     delete headers[name];
   }
+  headers[requestIdHeader] = id;
+  res.setHeader(requestIdHeader, id);
   headers.host = `${targetHost}:${targetPort}`;
 
   let upstreamRes: http.IncomingMessage | undefined;
   const upstream = http.request({
+    // Local hop only. Never replay MCP POSTs after ambiguous network failures.
+    agent: false,
     hostname: targetHost,
     port: targetPort,
     method: req.method,
@@ -63,10 +70,12 @@ app.all("/mcp", auth, (req, res) => {
     res.statusCode = response.statusCode ?? 502;
     if (response.statusMessage) res.statusMessage = response.statusMessage;
     for (const [name, value] of Object.entries(response.headers)) {
-      if (value === undefined) continue;
+      if (value === undefined || name.toLowerCase() === requestIdHeader) continue;
       if (["connection", "proxy-connection", "keep-alive", "upgrade", "transfer-encoding"].includes(name.toLowerCase())) continue;
       res.setHeader(name, value);
     }
+    response.once("error", error => fail("upstream-response", error));
+    res.flushHeaders();
     response.pipe(res);
   });
 
@@ -75,10 +84,16 @@ app.all("/mcp", auth, (req, res) => {
     upstream.destroy();
   };
 
-  upstream.on("error", () => {
-    if (!res.headersSent) res.status(502).json({ error: "MCP upstream unavailable" });
-    else res.end();
-  });
+  let failed = false;
+  function fail(stage: string, error: Error) {
+    if (failed || res.destroyed || res.writableFinished || req.aborted) return;
+    failed = true;
+    console.warn("[mcp-gateway]", { id, stage, code: diagnosticCode(error),
+      reusedSocket: upstream.reusedSocket, elapsedMs: Date.now() - start });
+    if (res.headersSent) res.destroy();
+    else res.status(502).json({ error: "MCP upstream unavailable", requestId: id });
+  }
+  upstream.once("error", error => fail("upstream-request", error));
   req.on("aborted", destroyUpstream);
   res.on("close", () => {
     if (!res.writableFinished) destroyUpstream();

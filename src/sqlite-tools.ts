@@ -1,3 +1,4 @@
+import { ToolInputError } from "./diagnostics.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -123,19 +124,41 @@ export function sqliteStatus(config: Config) {
 
 // --- Public API — Schema ---
 
-export function sqliteSchema(config: Config, dbPath?: string) {
-  const resolved = resolveAllowedDb(config, dbPath);
+export function sqliteSchema(config: Config, options: { dbPath?: string; table?: string; offset?: number; limit?: number } = {}) {
+  const resolved = resolveAllowedDb(config, options.dbPath);
   const db = openDb(resolved, true);
+  const limit = Math.min(options.limit ?? 50, config.sqliteMaxRows);
+  const offset = options.offset ?? 0;
+  const budget = Math.max(256, Math.min(config.maxOutputBytes, 32_768));
+  const rows = [];
+  let bytes = 0;
   try {
-    return db.prepare(
-      "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('table','view','index','trigger') ORDER BY type, name",
-    ).all();
+    const stmt = db.prepare(
+      "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('table','view','index','trigger') " +
+      "AND (? IS NULL OR tbl_name = ? COLLATE NOCASE) ORDER BY type, name LIMIT ? OFFSET ?",
+    );
+    const table = options.table ?? null;
+    for (const row of stmt.iterate(table, table, limit + 1, offset)) {
+      if (rows.length === limit) return { rows, nextOffset: offset + rows.length };
+      const size = Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (bytes + size > budget) {
+        if (rows.length) return { rows, nextOffset: offset + rows.length };
+        const withoutSql = { ...row, sql: null, sqlOmitted: true };
+        rows.push(Buffer.byteLength(JSON.stringify(withoutSql)) + 1 <= budget
+          ? withoutSql : { type: row.type, nameOmitted: true, sqlOmitted: true });
+        bytes = budget;
+      } else {
+        rows.push(row);
+        bytes += size;
+      }
+    }
+    return { rows };
   } finally {
     db.close();
   }
 }
 
-// --- Public API — Select ---
+// --- Public API: Select ---
 
 export function sqliteSelect(config: Config, input: { dbPath?: string; sql: string; params?: SqliteParam[]; limit?: number }) {
   const resolved = resolveAllowedDb(config, input.dbPath);
@@ -560,8 +583,8 @@ function formatDeletePreview(rows: Record<string, unknown>[], table: string): st
 // --- DB helpers ---
 
 function resolveAllowedDb(config: Config, dbPath?: string): string {
-  if (!config.sqliteToolsEnabled) throw new Error("SQLite tools are disabled. Set CTM_SQLITE_TOOLS=1 to enable them.");
-  if (config.sqliteAllowedDbs.length === 0) throw new Error("No SQLite databases are allowed. Set CTM_SQLITE_ALLOWED_DBS.");
+  if (!config.sqliteToolsEnabled) throw new ToolInputError("SQLite tools are disabled. Set CTM_SQLITE_TOOLS=1 to enable them.");
+  if (config.sqliteAllowedDbs.length === 0) throw new ToolInputError("No SQLite databases are allowed. Set CTM_SQLITE_ALLOWED_DBS.");
   const target = resolve(dbPath ?? singleAllowedDb(config));
   if (!config.sqliteAllowedDbs.some((allowed) => resolve(allowed).toLowerCase() === target.toLowerCase())) {
     throw new Error(`SQLite database is not in CTM_SQLITE_ALLOWED_DBS: ${target}`);
@@ -571,7 +594,7 @@ function resolveAllowedDb(config: Config, dbPath?: string): string {
 }
 
 function singleAllowedDb(config: Config): string {
-  if (config.sqliteAllowedDbs.length !== 1) throw new Error("dbPath is required when multiple SQLite databases are allowed.");
+  if (config.sqliteAllowedDbs.length !== 1) throw new ToolInputError("dbPath is required when multiple SQLite databases are allowed.");
   return config.sqliteAllowedDbs[0];
 }
 

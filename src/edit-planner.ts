@@ -1,3 +1,4 @@
+import { ToolInputError } from "./diagnostics.js";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
@@ -40,6 +41,11 @@ function requireContent(value: string | null, path: string): string {
   return value;
 }
 
+function originalOffset(text: string, offset: number): number {
+  for (let i = text.indexOf("\r\n"); i >= 0 && i < offset; i = text.indexOf("\r\n", i + 2)) offset++;
+  return offset;
+}
+
 /** Deterministic in-memory edit step; the same transformation powers preview and apply. */
 export function computeNext(current: string | null, change: Change): string | null {
   switch (change.type) {
@@ -50,10 +56,22 @@ export function computeNext(current: string | null, change: Change): string | nu
         return change.newText ?? ""; // backwards-compatible create
       }
       if (!oldText) throw new Error("oldText cannot be empty on an existing file. Use overwrite, append, or insert.");
-      const index = current.indexOf(oldText);
-      if (index < 0) throw new Error(`oldText not found in ${change.path}`);
-      if (current.indexOf(oldText, index + 1) >= 0) throw new Error(`oldText is ambiguous in ${change.path}. Provide more context.`);
-      return current.slice(0, index) + (change.newText ?? "") + current.slice(index + oldText.length);
+      const normalized = current.replace(/\r\n/g, "\n");
+      const needle = oldText.replace(/\r\n/g, "\n");
+      const index = normalized.indexOf(needle);
+      if (index < 0) throw new ToolInputError("oldText not found. Read the file again before changing the edit.");
+      if (normalized.indexOf(needle, index + 1) >= 0) {
+        throw new ToolInputError("oldText is ambiguous. Provide more context.");
+      }
+      // Convert only the matched offsets and the replacement, never the rest of the file.
+      const start = originalOffset(current, index);
+      const end = originalOffset(current, index + needle.length);
+      const nearbyBreak = /\r?\n/.exec(current.slice(start, end))?.[0]
+        ?? /\r?\n/.exec(current.slice(end))?.[0]
+        ?? /\r?\n/.exec(current)?.[0];
+      const replacement = change.newText ?? "";
+      const adjusted = nearbyBreak ? replacement.replace(/\r?\n/g, nearbyBreak) : replacement;
+      return current.slice(0, start) + adjusted + current.slice(end);
     }
     case "replace_range": {
       const content = requireContent(current, change.path);

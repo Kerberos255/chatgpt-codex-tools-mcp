@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.0
+
+- Add separate opt-in Windows desktop inspection and actions; preserve the existing screenshot tool. The actions tool is available only in full mode.
+- Add bounded `exec.read` waits using literal `untilText`; plain `untilPattern` markers remain compatible, but regular expressions are no longer accepted.
+- Avoid reusing internal Tailscale gateway sockets. Correlate gateway and MCP failures without logging credentials, tool arguments or results.
+- Handle LF and CRLF in unique text replacements and page SQLite schema results.
+- Keep static web fetch as the default. Browser rendering remains unavailable without a verified network-isolation backend.
+
 ## v0.6.6
 
 - Support Gemini Connected Apps through Tailscale Funnel by accepting Google's six documented HTTPS OAuth callback variants. Existing ChatGPT and loopback OAuth checks remain unchanged.
