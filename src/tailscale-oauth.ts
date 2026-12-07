@@ -164,6 +164,10 @@ class JsonOAuthStore implements OAuthRegisteredClientsStore {
     let url: URL;
     try { url = new URL(value); } catch { throw new InvalidClientMetadataError("Invalid redirect URI"); }
     const host = url.hostname.toLowerCase();
+    // Google Connected Apps registers its production, sandbox and test callbacks together.
+    if (/^oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com$/.test(host) && url.protocol === "https:" &&
+        !url.port && !url.username && !url.password && !url.search && !url.hash &&
+        /^\/[ra]\/[^/]+(?:\/[^/]+)*$/.test(url.pathname)) return;
     if (!this.allowedRedirectHosts.has(host)) throw new InvalidClientMetadataError(`Redirect host is not allowed: ${host}`);
     const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
     if (!loopback && url.protocol !== "https:") throw new InvalidClientMetadataError("Non-loopback redirect URIs must use HTTPS");

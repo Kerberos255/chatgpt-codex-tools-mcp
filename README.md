@@ -128,6 +128,10 @@ Tailscale Funnel is public internet ingress. First-time Funnel use can require t
 
 The MCP server itself remains bound to `127.0.0.1` in both modes.
 
+### Connect Gemini with Tailscale Funnel
+
+In Gemini's [custom Connected Apps](https://support.google.com/gemini/answer/17209137), enter the same Funnel HTTPS URL ending in `/mcp`. Leave Client ID and Client secret blank to use dynamic registration. Approve on your own OAuth gateway only after checking its URL and the tools it exposes. Gemini can call the tools enabled on that server, including write or execution tools if configured. Keep the MCP port private behind the OAuth gateway; the OpenAI Secure MCP Tunnel cannot be reused by Gemini.
+
 ## Manual installation (Windows, macOS, Linux)
 
 ```bash
