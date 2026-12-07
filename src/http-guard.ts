@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 
 export interface HttpGuardPolicy {
+  checkHost: boolean;
   allowedHosts: string[];
   allowedOrigins: string[];
 }
@@ -23,25 +24,29 @@ function normalizeOrigin(value: string): string {
   return url.origin;
 }
 
-export function createHttpGuard(policy?: HttpGuardPolicy): RequestHandler {
-  if (!policy) return (_req, _res, next) => next();
+export function createHttpGuard(policy: HttpGuardPolicy): RequestHandler {
   const hosts = new Set(policy.allowedHosts.map(normalizeHost));
   const origins = new Set(policy.allowedOrigins.map(normalizeOrigin));
-  if (!hosts.size) throw new Error("HTTP guard requires at least one allowed host.");
+  if (policy.checkHost && !hosts.size) throw new Error("HTTP guard requires at least one allowed host.");
 
   return (req, res, next) => {
-    const rawNames = req.rawHeaders.filter((_value, index) => index % 2 === 0).map(name => name.toLowerCase());
+    let hostCount = 0;
+    let originCount = 0;
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const name = req.rawHeaders[i].toLowerCase();
+      if (name === "host") hostCount++;
+      if (name === "origin") originCount++;
+    }
     const host = req.headers.host;
-    const origin = req.headers.origin;
-    if (rawNames.filter(name => name === "host").length !== 1 ||
-        typeof host !== "string" || !hosts.has(host.toLowerCase())) {
+    if (policy.checkHost && (hostCount !== 1 || typeof host !== "string" || !hosts.has(host.toLowerCase()))) {
       res.status(403).json({ error: "HTTP Host is not allowed." });
       return;
     }
-    // The absence of Origin is normal for native MCP/HTTP clients. If a
-    // browser sends one, it must match the explicit allowlist.
-    if (rawNames.filter(name => name === "origin").length > 1 ||
-        (origin !== undefined && (typeof origin !== "string" || !origins.has(origin)))) {
+    // Native HTTP clients may omit Origin. Any supplied Origin must be a
+    // single, explicitly trusted, serialized origin, even with Host checks off.
+    const origin = req.headers.origin;
+    if (originCount > 1 || ((originCount > 0 || origin !== undefined) &&
+        (typeof origin !== "string" || !origins.has(origin)))) {
       res.status(403).json({ error: "HTTP Origin is not allowed." });
       return;
     }

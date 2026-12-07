@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.5
+
+- Harden the local MCP HTTP listener and review-mode executable checks.
+- Thanks to [Dmitry Sergeev](https://github.com/SergeevDmitry), found with [mcp-scanner](https://github.com/devlab-group/mcp-scanner).
+
 ## v0.6.4 (2026-11-22)
 
 ### Pre-deployment acceptance

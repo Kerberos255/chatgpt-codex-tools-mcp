@@ -21,6 +21,25 @@ test("literal arguments with policy words are not mistaken for commands", () => 
   assert.doesNotThrow(() => assertProcessAllowed("node", ["--version"], "review"));
 });
 
+test("review validates bare command names before tool-specific checks", () => {
+  for (const [name, args] of [
+    ["./npm", ["test"]], ["../npm", ["test"]], ["/usr/bin/npm", ["test"]],
+    ["C:\\Tools\\npm", ["test"]], ["C:npm", ["test"]], ["./pytest", []],
+    ["./rg", []], ["./git", ["status"]], ["./pwsh", ["-Version"]],
+    [".\\powershell.exe", ["-Version"]], [" npm ", ["test"]],
+  ] as const) {
+    assert.throws(() => assertProcessAllowed(name, [...args], "review"), /bare executable/, name);
+  }
+  for (const [name, args] of [
+    ["npm", ["test"]], ["npm.cmd", ["run", "build"]], ["pnpm", ["test"]], ["yarn", ["test"]],
+    ["git", ["status"]], ["pytest", []], ["rg", ["text"]], ["node", ["--version"]],
+    ["python", ["--version"]], ["pwsh", ["-Version"]], ["powershell.exe", ["-Help"]],
+  ] as const) {
+    assert.doesNotThrow(() => assertProcessAllowed(name, [...args], "review"), name);
+  }
+  assert.doesNotThrow(() => assertProcessAllowed(process.execPath, ["--version"], "full"));
+});
+
 test("Windows npm command runs through JS CLI without a shell", () => {
   if (process.platform !== "win32") return;
   const invocation = resolveProcessCommand("npm.cmd", ["--version"]);

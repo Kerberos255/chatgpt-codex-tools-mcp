@@ -31,6 +31,10 @@ export function assertProcessAllowed(
 ): void {
   const exe = executableName(command);
   if (!exe) throw new Error("Empty process command.");
+  if (accessMode === "review" &&
+      (command !== command.trim() || command === "." || command === ".." || /[\\/:]/.test(command))) {
+    throw new Error("Review mode only allows bare executable names without paths.");
+  }
   if (powerShellExecutables.has(exe)) {
     if (accessMode === "review") {
       if (args.length === 1 && ["-version", "-v", "-help", "-?"].includes(args[0].toLowerCase())) return;

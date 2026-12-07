@@ -894,6 +894,6 @@ app.listen(config.port, config.host, () => {
   console.log(`chatgpt-codex-tools-mcp listening on http://${config.host}:${config.port}/mcp`);
   console.log(`allowed roots: ${config.allowedRoots.join(", ")}`);
   console.log(`access mode: ${config.accessMode}`);
-  console.log(`HTTP Host/Origin guard: ${config.httpGuard ? "enabled" : "disabled"}`);
+  console.log(`HTTP Host guard: ${config.httpGuard.checkHost ? "enabled" : "disabled by configuration"}; Origin guard: enabled`);
   console.log("auth: no authentication (use only behind a private/local tunnel)");
 });

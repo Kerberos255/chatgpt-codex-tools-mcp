@@ -11,7 +11,7 @@ ChatGPT 负责推理；本服务负责限定工作区的文件读取、搜索、
 >
 > MCP 端点没有应用层认证。请保持绑定 `127.0.0.1`，并在前面使用可信入口。
 > 使用 Tailscale Funnel 时，只公开 `127.0.0.1:3334` 的 OAuth Gateway，绝不要把 MCP `3333` 端口直接暴露出去。
-> 可额外启用 `mcp.httpGuardEnabled` 限制 Host 和 Origin，防御 DNS 重绑定；此防护不替代身份认证，详见配置说明。
+> HTTP 默认校验 Host，并始终校验请求携带的 Origin。此防护不替代身份认证。
 
 ## 主要功能
 
@@ -224,7 +224,7 @@ CTM_ACCESS_MODE=review   # 默认
 CTM_ACCESS_MODE=full
 ```
 
-- `review` 只允许少量检查/测试进程。
+- `review` 只允许少量检查/测试进程。 命令只能填写可执行文件名，不带路径。
 - `full` 允许更广的结构化可执行程序。
 - `cmd`、`sh`、`bash` 仍被禁止；`full` 模式允许 PowerShell / PowerShell 7 的 `-Command` 与工作区 `.ps1`，检查明确的高风险操作。
 - PowerShell 自动使用 `-NoProfile -NonInteractive`；检查旨在防误操作，**不能替代安全沙箱**。
@@ -298,18 +298,20 @@ CTM_ACCESS_MODE=full
 `CONTROL_PLANE_API_KEY` 应放在当前环境，或 Git 已忽略的本地
 `tunnel\openai\control-plane-api-key.txt`。
 
-## 可选 HTTP 入口防护
+## HTTP 入口防护
 
-为兼容已有隧道，入口防护默认关闭。设置 `mcp.httpGuardEnabled: true`
-或 `CTM_HTTP_GUARD=1` 可启用。通过 `mcp.httpAllowedHosts`
-（环境变量 `CTM_HTTP_ALLOWED_HOSTS`，逗号分隔）配置精确的 Host（含端口）；
+默认校验 Host。若可信反代使用非回环 Host，通过 `mcp.httpAllowedHosts`
+或 `CTM_HTTP_ALLOWED_HOSTS`（逗号分隔）填写精确的上游 Host（含端口）。
 留空时允许当前服务端口对应的 `127.0.0.1`、`localhost` 和 `[::1]`。
-通过 `mcp.httpAllowedOrigins`（环境变量 `CTM_HTTP_ALLOWED_ORIGINS`）
-配置精确的 HTTP(S) Origin；留空时拒绝带 Origin 的请求，不带 Origin 的原生
-MCP 客户端仍可连接。不信任转发 Host 请求头。内置 OAuth Gateway 会把 Host
-改写到本地上游地址；其它隧道启用前应验证实际转发的 Host 和 Origin。
+不信任转发 Host 请求头；内置 OAuth Gateway 会把 Host 改写为配置的上游地址。
 
-此防护仅用于补充请求来源校验，不是身份认证，不应因此将无认证的 MCP 直接暴露到公网。
+Origin 校验始终开启。不带 Origin 的原生客户端仍可连接；携带 Origin 的请求
+必须匹配 `mcp.httpAllowedOrigins` 或 `CTM_HTTP_ALLOWED_ORIGINS`（逗号分隔）
+中的精确 HTTP(S) 来源。留空时不允许任何携带 Origin 的请求，不要加入不可信网站。
+
+升级时，旧配置 `mcp.httpGuardEnabled: false` 或 `CTM_HTTP_GUARD=0` 现在
+只关闭 Host 校验。设为 `true` 或 `1` 可开启两项校验。此防护不替代身份认证，
+不要将核心 MCP 直接暴露到公网。
 
 ## 可选 Web 工具
 

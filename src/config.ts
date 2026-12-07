@@ -15,7 +15,7 @@ export interface Config {
   maxReadBytes: number;
   maxOutputBytes: number;
   maxSessions: number;
-  httpGuard?: HttpGuardPolicy;
+  httpGuard: HttpGuardPolicy;
   webToolsEnabled: boolean;
   searchProvider: SearchProvider;
   searxngUrl: string;
@@ -52,16 +52,18 @@ export function loadConfig(env = process.env): Config {
   const webConfig = fileConfig.web ?? {};
   const sqliteConfig = fileConfig.sqlite ?? {};
   const port = parseInteger(firstConfigured(env.PORT, mcpConfig.port), 3333, "PORT");
-  const httpGuardEnabled = parseBoolean(firstConfigured(env.CTM_HTTP_GUARD, mcpConfig.httpGuardEnabled));
+  const checkHost = parseHostCheck(firstConfigured(env.CTM_HTTP_GUARD, mcpConfig.httpGuardEnabled));
 
   return {
     host: parseString(firstConfigured(env.HOST, mcpConfig.host), "127.0.0.1"),
     port,
-    httpGuard: httpGuardEnabled ? {
+    httpGuard: {
+      checkHost,
       allowedHosts: parseList(firstConfigured(env.CTM_HTTP_ALLOWED_HOSTS, mcpConfig.httpAllowedHosts),
-        [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]),
+        ["127.0.0.1", "localhost", "[::1]"].flatMap(host =>
+          port === 80 ? [`${host}:80`, host] : [`${host}:${port}`])),
       allowedOrigins: parseList(firstConfigured(env.CTM_HTTP_ALLOWED_ORIGINS, mcpConfig.httpAllowedOrigins), []),
-    } : undefined,
+    },
     allowedRoots: parsePathList(firstConfigured(env.CTM_ALLOWED_ROOTS, mcpConfig.allowedRoots, process.cwd())),
     denyGlobs: parseList(firstConfigured(env.CTM_DENY_GLOBS, mcpConfig.denyGlobs), defaultDenyGlobs),
     accessMode: parseAccessMode(firstConfigured(env.CTM_ACCESS_MODE, mcpConfig.accessMode)),
@@ -114,6 +116,12 @@ function parseSearchProvider(value: unknown): SearchProvider {
   if (normalized === "none") return "none";
   if (normalized === "searxng") return "searxng";
   throw new Error(`Invalid CTM_SEARCH_PROVIDER / web.searchProvider: ${normalized}`);
+}
+
+function parseHostCheck(value: unknown): boolean {
+  if (value === false || value === 0) return false;
+  if (typeof value === "string" && ["0", "false", "no", "off"].includes(value.trim().toLowerCase())) return false;
+  return true;
 }
 
 function parseBoolean(value: unknown): boolean {

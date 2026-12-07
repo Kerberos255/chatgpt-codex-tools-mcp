@@ -23,7 +23,7 @@ test("strict SDK client accepts structured results for files, git, edit and exec
     cwd: checkout, windowsHide: true,
     env: { ...process.env, CTM_CONFIG_PATH: join(root, "missing.json"), HOST: "127.0.0.1",
       PORT: String(port), CTM_ALLOWED_ROOTS: root, CTM_ACCESS_MODE: "full",
-      CTM_HTTP_GUARD: "1", CTM_HTTP_ALLOWED_HOSTS: "127.0.0.1:" + port,
+      CTM_HTTP_GUARD: "", CTM_HTTP_ALLOWED_HOSTS: "", CTM_HTTP_ALLOWED_ORIGINS: "",
       CTM_WEB_TOOLS: "0", CTM_SQLITE_TOOLS: "0" },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -39,6 +39,11 @@ test("strict SDK client accepts structured results for files, git, edit and exec
       await new Promise(res => setTimeout(res, 100));
     }
     assert.ok(ready, "isolated MCP server did not start");
+    for (const method of ["GET", "POST", "DELETE"]) {
+      const denied = await fetch(url + "/mcp", { method, headers: { Origin: "null" } });
+      assert.equal(denied.status, 403);
+      assert.deepEqual(await denied.json(), { error: "HTTP Origin is not allowed." });
+    }
     writeFileSync(join(root, "demo.txt"), "hello");
     assert.equal(spawnSync("git", ["init", "--quiet"], { cwd: root, windowsHide: true }).status, 0);
     await client.connect(new StreamableHTTPClientTransport(new URL(url + "/mcp")));

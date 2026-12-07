@@ -9,7 +9,7 @@ private; Tailscale Funnel must expose only the OAuth gateway, not MCP directly.
 
 ## Security boundaries
 
-- The server binds to `127.0.0.1` by default.
+- The server binds to `127.0.0.1` by default. Its HTTP entry validates Host by default and always rejects unapproved Origin values. These checks are not authentication.
 - Workspaces must be under `CTM_ALLOWED_ROOTS`.
 - Built-in and user-defined deny globs block common private files and paths.
 - File and SQLite writes require preview followed by explicit confirmation.
@@ -22,7 +22,7 @@ private; Tailscale Funnel must expose only the OAuth gateway, not MCP directly.
 
 ## Access modes
 
-- `review` allows only a small inspection/test process allowlist.
+- `review` accepts only bare executable names from a small inspection/test allowlist. Run tests only in trusted workspaces, since test commands execute workspace code.
 - `full` allows guarded PowerShell scripting and broader executables. Treat this as arbitrary-code execution: static filters cannot isolate arbitrary scripts.
 
 Use narrow authenticated private ingress; do not rely on keyword filtering for security isolation.
@@ -88,7 +88,7 @@ available, or contact the repository owner privately.
 
 ## 安全边界
 
-- 服务默认绑定 `127.0.0.1`。
+- 服务默认绑定 `127.0.0.1`。HTTP 默认校验 Host，并始终拒绝未经允许的 Origin；这不是身份认证。
 - 工作区必须位于 `CTM_ALLOWED_ROOTS` 下。
 - 内置和用户配置的 deny glob 会阻止常见私密文件与路径。
 - 文件和 SQLite 写入都必须先预览，再显式确认。
@@ -101,7 +101,7 @@ available, or contact the repository owner privately.
 
 ## 访问模式
 
-- `review` 只允许少量检查/测试进程。
+- `review` 只允许少量检查/测试命令，且只能填可执行文件名，不带路径。测试命令会运行工作区代码，仅在可信工作区使用。
 - `full` 允许更广的结构化可执行程序，但仍阻止直接 Shell 和危险参数模式。
 
 `full` 不等于不受限制的 Shell 权限。
