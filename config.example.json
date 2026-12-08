@@ -8,7 +8,6 @@
     "accessMode": "review",
     "maxReadBytes": 200000,
     "maxOutputBytes": 200000,
-    "maxSessions": 128,
     "httpGuardEnabled": true,
     "httpAllowedHosts": [],
     "httpAllowedOrigins": []
@@ -29,6 +28,10 @@
     "searxngUrl": "",
     "maxBytes": 200000,
     "timeoutMs": 15000
+  },
+  "ui": {
+    "inspectEnabled": false,
+    "actEnabled": false
   },
   "sqlite": {
     "enabled": false,
