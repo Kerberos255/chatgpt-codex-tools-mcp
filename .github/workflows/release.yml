@@ -57,31 +57,19 @@ jobs:
         run: |
           .\scripts\build-release.ps1 -Tag $env:GITHUB_REF_NAME -OutputDir "release-dist"
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-${{ github.ref_name }}
-          path: release-dist/*
-          if-no-files-found: error
-
-  publish:
-    needs: validate-build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: release-${{ github.ref_name }}
-          path: release-dist
+      - name: Verify locally built release assets
+        shell: pwsh
+        run: |
+          $zip = "chatgpt-codex-tools-mcp-$env:GITHUB_REF_NAME.zip"
+          $sum = (Get-FileHash -LiteralPath (Join-Path "release-dist" $zip) -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = (Get-Content -LiteralPath "release-dist/SHA256SUMS.txt" -Raw).Trim()
+          if ($manifest -cne "$sum  $zip") { throw "Release archive checksum mismatch." }
 
       - name: Create GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-dist/* \
-            --verify-tag \
-            --latest \
-            --generate-notes \
-            --title "$GITHUB_REF_NAME"
+          $zip = "release-dist/chatgpt-codex-tools-mcp-$env:GITHUB_REF_NAME.zip"
+          gh release create $env:GITHUB_REF_NAME $zip "release-dist/SHA256SUMS.txt" --verify-tag --latest --generate-notes --title $env:GITHUB_REF_NAME
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release creation failed." }

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { loadConfig } from "../src/config.js";
 import { createGlobMatcher } from "../src/globs.js";
-import { buildProjectTree, findFilesByGlob, readFileCapped, searchTextFilesFallback } from "../src/workspace-files.js";
+import { buildProjectTree, findFilesByGlob, readFileCapped, readFilePage, searchTextFilesFallback } from "../src/workspace-files.js";
 import { sqliteChanges, sqliteConfirmChange } from "../src/sqlite-tools.js";
 import { WorkspaceRegistry } from "../src/workspaces.js";
 
@@ -95,6 +95,21 @@ test("capped read never breaks UTF-8 when the byte limit cuts a code point", asy
   } finally { f.clean(); }
 });
 
+test("paged read preserves line endings and UTF-8 across chunks and byte limits", async () => {
+  const f = fixture();
+  try {
+    f.put("paged.txt", "x".repeat(65534) + "汉\r\n二\n三");
+    const path = join(f.root, "paged.txt");
+    const first = await readFilePage(path, 1, 1, 70_000);
+    assert.ok(first.text.endsWith("汉\r\n"));
+    assert.equal(first.nextStartLine, 2);
+    assert.deepEqual(await readFilePage(path, 2, 20, 4), { text: "二\n", nextStartLine: 3 });
+    assert.deepEqual(await readFilePage(path, 3, 20, 4), { text: "三", nextStartLine: undefined });
+    assert.equal((await readFilePage(path, 4, 20, 4)).text, "");
+    await assert.rejects(() => readFilePage(path, 1, 1, 5), /first requested line exceeds/);
+  } finally { f.clean(); }
+});
+
 test("SQLite confirmation rechecks the current allowlist before opening a database", () => {
   const f = fixture();
   try {
@@ -116,4 +131,24 @@ test("workspace validation resolves paths afresh after a junction changes", asyn
     symlinkSync(f.external, join(f.root, "inside-junction"), "junction");
     await assert.rejects(registry.resolveSafe(workspace.id, "inside-junction/outside.ts"), /escapes the workspace/);
   } finally { f.clean(); }
+});
+
+test("tail pagination preserves blank lines and can read beyond a large prefix", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ctm-tail-"));
+  try {
+    const name = join(root, "log.txt");
+    writeFileSync(name, "one\r\n\r\n尾\r\n");
+    assert.deepEqual(await readFilePage(name, -2, 1, 100), {text: "\r\n", startLine: -2, nextStartLine: -1});
+    assert.deepEqual(await readFilePage(name, -99, 1, 100), {text: "one\r\n", startLine: -3, nextStartLine: -2});
+    assert.deepEqual(await readFilePage(name, -1, 1, 100), {text: "尾\r\n", startLine: -1, nextStartLine: undefined});
+    writeFileSync(name, "");
+    assert.deepEqual(await readFilePage(name, -1, 1, 100), {text: ""});
+    const { openSync, writeSync, closeSync } = await import("node:fs");
+    const fd = openSync(name, "w");
+    try { writeSync(fd, Buffer.from("\nlast\n"), 0, 6, 33 * 1024 * 1024); }
+    finally { closeSync(fd); }
+    assert.equal((await readFilePage(name, -1, 10, 100)).text, "last\n");
+    await assert.rejects(readFilePage(name, -2, 10, 100), /32 MiB scan limit/);
+    await assert.rejects(readFilePage(name, -1, 10, 3), /first requested line/);
+  } finally { rmSync(root, {recursive:true, force:true}); }
 });

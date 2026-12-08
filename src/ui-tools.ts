@@ -295,7 +295,7 @@ export function validateUiInspect(options: UiInspectOptions): {
     format,
     quality,
     maxWidth,
-    includeTree: options.includeTree ?? (options.mode !== "windows"),
+    includeTree: options.includeTree ?? false,
     treeDepth,
     maxNodes,
   };

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { BoundedOutput, resolveProcessCommand, scrubEnv, type ProcessResult } from "./process-runner.js";
 import { ToolInputError } from "./diagnostics.js";
-import { killTree } from "./process-tree.js";
+import { forceStopOwned, spawnOwned, stopOwned } from "./owned-process.js";
 
 export interface ManagedProcessSnapshot extends ProcessResult {
   id: string;
@@ -13,14 +13,12 @@ export interface ManagedProcessSnapshot extends ProcessResult {
   startedAt: number;
   finishedAt?: number;
   matchedText?: boolean;
-  matchedPattern?: boolean;
   waitedMs?: number;
 }
 
 export interface ManagedProcessReadOptions {
   waitMs?: number;
   untilText?: string;
-  untilPattern?: string;
 }
 
 interface ManagedProcessEntry {
@@ -37,6 +35,7 @@ interface ManagedProcessEntry {
   startedAt: number;
   finishedAt?: number;
   timer: NodeJS.Timeout;
+  stopTimer?: NodeJS.Timeout;
   outputVersion: number;
   waiters: Set<() => void>;
 }
@@ -50,6 +49,7 @@ const OUTPUT_SETTLE_MS = 100;
 
 export class ManagedProcessStore {
   private readonly processes = new Map<string, ManagedProcessEntry>();
+  private stopping = false;
 
   start(input: {
     command: string;
@@ -58,13 +58,13 @@ export class ManagedProcessStore {
     timeoutMs: number;
     maxOutputBytes: number;
   }): ManagedProcessSnapshot {
+    if (this.stopping) throw new ToolInputError("Service is shutting down; new managed processes are not accepted.");
     this.prune();
     if (this.processes.size >= MAX_TRACKED) throw new ToolInputError("Too many managed processes. Stop or finish existing processes first.");
     const invocation = resolveProcessCommand(input.command, input.args);
     const id = `proc_${randomUUID()}`;
-    const child = spawn(invocation.command, invocation.args, {
-      cwd: input.cwd, shell: false, windowsHide: true, detached: process.platform !== "win32", env: scrubEnv(process.env),
-    });
+    const child = spawnOwned(invocation.command, invocation.args, input.cwd, scrubEnv(process.env));
+    child.stdin.on("error", () => {});
     const entry: ManagedProcessEntry = {
       id, command: input.command, args: input.args, cwd: input.cwd, child,
       stdout: new BoundedOutput(input.maxOutputBytes), stderr: new BoundedOutput(input.maxOutputBytes),
@@ -73,7 +73,7 @@ export class ManagedProcessStore {
       waiters: new Set(),
       timer: setTimeout(() => {
         entry.timedOut = true;
-        killTree(child);
+        requestStop(entry);
       }, input.timeoutMs),
     };
     child.stdout.on("data", (chunk: Buffer) => {
@@ -94,8 +94,10 @@ export class ManagedProcessStore {
 
   async read(id: string, options: ManagedProcessReadOptions = {}): Promise<ManagedProcessSnapshot> {
     const entry = this.get(id);
-    const text = readMarker(options);
-    const legacy = options.untilPattern !== undefined;
+    const text = options.untilText;
+    if (text && text.length > MAX_TEXT_LENGTH) {
+      throw new ToolInputError("untilText exceeds 256 characters.");
+    }
     const waitMs = normalizeWaitMs(
       options.waitMs !== undefined ? options.waitMs : (text ? DEFAULT_TEXT_WAIT_MS : 0),
     );
@@ -114,7 +116,7 @@ export class ManagedProcessStore {
       const waited = !matches() && entry.running && waitMs > 0;
       if (waited) await waitForEntry(entry, waitMs, () => !entry.running || matches());
       const matchedText = matches();
-      return { ...snapshot(entry), matchedText, ...(legacy ? { matchedPattern: matchedText } : {}),
+      return { ...snapshot(entry), matchedText,
         waitedMs: waited ? Date.now() - started : 0 };
     }
 
@@ -139,9 +141,20 @@ export class ManagedProcessStore {
 
   stop(id: string): ManagedProcessSnapshot {
     const entry = this.get(id);
-    if (entry.running) killTree(entry.child);
+    if (entry.running) requestStop(entry);
     // A successful stop request is not proof of process exit. The 'close' event sets finishedAt.
     return snapshot(entry);
+  }
+
+  async shutdown(): Promise<void> {
+    this.stopping = true;
+    const active = [...this.processes.values()].filter(entry => entry.running);
+    const wait = (ms: number) => Promise.all(active.map(entry => waitForEntry(entry, ms, () => !entry.running)));
+    // Give short commands a chance to finish before closing the leases.
+    await wait(500);
+    for (const entry of active) if (entry.running) requestStop(entry);
+    await wait(1_500);
+    for (const entry of active) if (entry.running) forceStopOwned(entry.child);
   }
 
   private get(id: string): ManagedProcessEntry {
@@ -173,21 +186,6 @@ function normalizeWaitMs(waitMs?: number): number {
   return waitMs;
 }
 
-function readMarker(options: ManagedProcessReadOptions): string | undefined {
-  const { untilText, untilPattern } = options;
-  if (untilText !== undefined && untilPattern !== undefined) {
-    throw new ToolInputError("Use untilText alone, not both wait markers.");
-  }
-  if (untilPattern && /[\\^$.*+?()[\]{}|]/.test(untilPattern)) {
-    throw new ToolInputError("untilPattern no longer accepts regular expressions. Pass a literal marker as untilText.");
-  }
-  const text = untilText ?? untilPattern;
-  if (text && text.length > MAX_TEXT_LENGTH) {
-    throw new ToolInputError("untilText exceeds 256 characters.");
-  }
-  return text || undefined;
-}
-
 function waitForEntry(entry: ManagedProcessEntry, timeoutMs: number, predicate: () => boolean): Promise<void> {
   if (predicate() || timeoutMs <= 0) return Promise.resolve();
   return new Promise<void>(resolve => {
@@ -211,12 +209,20 @@ function notifyWaiters(entry: ManagedProcessEntry): void {
   for (const waiter of [...entry.waiters]) waiter();
 }
 
+function requestStop(entry: ManagedProcessEntry): void {
+  if (entry.stopTimer) return;
+  stopOwned(entry.child);
+  entry.stopTimer = setTimeout(() => { if (entry.running) forceStopOwned(entry.child); }, 1_000);
+  entry.stopTimer.unref();
+}
+
 function finish(entry: ManagedProcessEntry, exitCode: number | null): void {
   if (!entry.running) return;
   entry.running = false;
   entry.exitCode = exitCode;
   entry.finishedAt = Date.now();
   clearTimeout(entry.timer);
+  clearTimeout(entry.stopTimer);
   notifyWaiters(entry);
 }
 

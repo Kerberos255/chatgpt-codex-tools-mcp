@@ -1,6 +1,6 @@
 import { diagnosticCode, requestId, requestIdHeader, ToolInputError } from "./diagnostics.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import express from "express";
@@ -10,7 +10,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import * as z from "zod/v4";
 import { loadConfig } from "./config.js";
 import { createGlobMatcher } from "./globs.js";
-import { readFileCapped, searchTextFiles, findFilesByGlob, buildProjectTree } from "./workspace-files.js";
+import { readFileCapped, readFilePage, searchTextFiles, findFilesByGlob, buildProjectTree } from "./workspace-files.js";
 import { assertNotDenied, relativeDisplayPath } from "./paths.js";
 import { EditStore, type Change, previewChangesWithFingerprints, applyChanges, assertFilesUnchanged } from "./edit-store.js";
 import { ManagedProcessStore, type ManagedProcessSnapshot } from "./managed-processes.js";
@@ -18,6 +18,7 @@ import { capText } from "./text.js";
 import { assertProcessAllowed, runProcess } from "./process-runner.js";
 import { redactText, redactValue } from "./redaction.js";
 import {
+  sqliteStatus,
   sqliteSchema,
   sqliteSelect,
   sqlitePreviewChange,
@@ -25,7 +26,6 @@ import {
 } from "./sqlite-tools.js";
 import { actUi, formatInspectSummary, inspectUi, type UiAction } from "./ui-tools.js";
 import { webFetch, webSearch } from "./web.js";
-import { captureScreenshot } from "./screenshot.js";
 import { WorkspaceRegistry } from "./workspaces.js";
 const packageMetadata = createRequire(import.meta.url)("../package.json") as { version?: unknown };
 const SERVER_VERSION = typeof packageMetadata.version === "string" ? packageMetadata.version : "0.0.0";
@@ -33,18 +33,7 @@ const SERVER_VERSION = typeof packageMetadata.version === "string" ? packageMeta
 const config = loadConfig();
 const canInspectUi = process.platform === "win32" && config.uiInspectEnabled;
 const canActUi = canInspectUi && config.uiActEnabled && config.accessMode === "full";
-const TOOL_GROUPS = [
-  { type: "meta", tools: ["local_status"] },
-  { type: "workspace", tools: ["open_workspace"] },
-  { type: "files", tools: ["files"] },
-  { type: "git", tools: ["git"] },
-  { type: "edit", tools: ["edit"] },
-  { type: "exec", tools: ["exec"] },
-  { type: "sqlite", tools: ["sqlite"] },
-  { type: "web", tools: ["web"] },
-  { type: "capture", tools: ["screenshot"] },
-  ...(canInspectUi ? [{ type: "ui", tools: canActUi ? ["ui_inspect", "ui_act"] : ["ui_inspect"] }] : []),
-];
+const canUseSqlite = config.sqliteToolsEnabled && config.sqliteAllowedDbs.length > 0 && sqliteStatus(config).nodeSqlite;
 const workspaces = new WorkspaceRegistry(config);
 const edits = new EditStore();
 const managedProcesses = new ManagedProcessStore();
@@ -166,6 +155,8 @@ const filesOutputSchema = z.object({
   recursive: z.boolean().optional(),
   depth: z.number().int().optional(),
   truncated: z.boolean().optional(),
+  startLine: z.number().int().refine(n => n !== 0).optional(),
+  nextStartLine: z.number().int().refine(n => n !== 0).optional(),
 });
 
 const processResultOutputSchema = z.object({
@@ -205,7 +196,6 @@ const execOutputSchema = processResultOutputSchema.extend({
   startedAt: z.number().optional(),
   finishedAt: z.number().optional(),
   matchedText: z.boolean().optional(),
-  matchedPattern: z.boolean().optional(),
   waitedMs: z.number().optional(),
 });
 
@@ -229,19 +219,6 @@ const webSearchResultSchema = z.object({
   snippet: z.string(),
   engine: z.string().optional(),
 });
-const screenshotOutputSchema = z.object({
-  result: z.string(),
-  mode: z.enum(["desktop", "monitor", "window", "region"]),
-  width: z.number().int(),
-  height: z.number().int(),
-  left: z.number().int(),
-  top: z.number().int(),
-  windowTitle: z.string().optional(),
-  method: z.enum(["PrintWindow", "BitBlt"]),
-  dpiMode: z.enum(["per-monitor-v2", "system-aware"]),
-  savedPath: z.string().optional(),
-});
-
 const webOutputSchema = z.object({
   result: z.string(),
   results: z.array(webSearchResultSchema).optional(),
@@ -267,10 +244,7 @@ const uiTargetFields = {
 const uiActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("focus") }),
   z.object({ type: z.literal("wait"), ms: z.number().int().min(1).max(5000) }),
-  z.object({ type: z.literal("click"), ...uiTargetFields }),
-  z.object({ type: z.literal("double_click"), ...uiTargetFields }),
-  z.object({ type: z.literal("right_click"), ...uiTargetFields }),
-  z.object({ type: z.literal("move"), ...uiTargetFields }),
+  z.object({ type: z.enum(["click", "double_click", "right_click", "move"]), ...uiTargetFields }),
   z.object({
     type: z.literal("drag"),
     ...uiTargetFields,
@@ -338,6 +312,7 @@ const uiInspectOutputSchema = z.object({
   windows: z.array(uiWindowEntrySchema).optional(),
   tree: z.array(uiNodeSchema).optional(),
   treeTruncated: z.boolean().optional(),
+  savedPath: z.string().optional(),
 });
 
 const uiActOutputSchema = z.object({
@@ -354,7 +329,7 @@ const uiActOutputSchema = z.object({
     y: z.number().int().optional(),
     resolvedControl: z.string().nullable().optional(),
   })),
-  afterInspect: uiInspectOutputSchema.omit({ result: true }).optional(),
+  afterInspect: uiInspectOutputSchema.omit({ result: true, savedPath: true }).optional(),
 });
 
 function byteLength(value: string): number {
@@ -419,9 +394,9 @@ function createMcpServer(id: string): McpServer {
         "3. Use `git` with action=status/diff for local Git only; use GitHub-specific tooling for remote operations.\n" +
         "4. Use `edit` action=preview, review its diff, then `edit` action=confirm with actionId.\n" +
         "5. Use `exec` action=run/start/read/stop for structured executable invocation; action=read supports waitMs and untilText.\n" +
-        "6. Use `sqlite` action=schema/select/preview/confirm; writes remain preview-then-confirm.\n" +
-        "7. Use `web` action=search/fetch for public web access; action=fetch supports render=static (default) or render=browser for JS pages.\n" +
-        "8. Use `screenshot` for the existing PNG capture interface. `ui_inspect`, when listed, also reads the Windows control tree.\n" +
+        "6. If listed, use `sqlite` action=schema/select/preview/confirm; writes remain preview-then-confirm.\n" +
+        "7. If listed, use `web` action=search/fetch for public web access; use browser rendering only when supported.\n" +
+        "8. Use `ui_inspect` when listed for screenshots or workspace PNG export. Set includeTree=true only when control text is needed.\n" +
         "9. Use `ui_act` only when listed and authorized; it performs window-locked UI batches.\n" +
         "Use preview-then-confirm for writes where that workflow exists.",
     },
@@ -431,12 +406,15 @@ function createMcpServer(id: string): McpServer {
   // local_status — server info
   // ============================================================
 
+  const toolGroups = new Map<string, string[]>();
+
   function registerTool<S extends z.ZodRawShape, O extends z.ZodType>(
-    name: string, options: { title: string; description: string; inputSchema: S; outputSchema: O;
+    name: string, group: string, options: { title: string; description: string; inputSchema: S | z.ZodObject<S>; outputSchema: O;
       annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean } },
     handler: (args: z.output<z.ZodObject<S>>) => Promise<CallToolResult>,
   ) {
-    server.registerTool<O, z.ZodRawShape>(name, options, async (args) => {
+    const inputSchema = options.inputSchema instanceof z.ZodObject ? options.inputSchema : z.object(options.inputSchema);
+    server.registerTool<O, z.ZodObject<S>>(name, { ...options, inputSchema }, async (args: unknown): Promise<CallToolResult> => {
       const start = Date.now();
       try {
         const result = await handler(args as z.output<z.ZodObject<S>>);
@@ -452,15 +430,18 @@ function createMcpServer(id: string): McpServer {
         throw error;
       }
     });
+    const names = toolGroups.get(group);
+    if (names) names.push(name);
+    else toolGroups.set(group, [name]);
   }
 
   registerTool(
-    "local_status",
+    "local_status", "meta",
     {
       title: "Local status",
       description: "Server status, access mode, allowed roots, caps, and optional feature config. Call once to discover what's available.",
       inputSchema: {},
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false },
       outputSchema: localStatusOutputSchema,
     },
     async () => {
@@ -470,7 +451,7 @@ function createMcpServer(id: string): McpServer {
         version: SERVER_VERSION,
         accessMode: config.accessMode,
         allowedRoots: config.allowedRoots,
-        toolGroups: TOOL_GROUPS,
+        toolGroups: Array.from(toolGroups, ([type, tools]) => ({ type, tools })),
         maxReadBytes: config.maxReadBytes,
         maxOutputBytes: config.maxOutputBytes,
         maxSessions: config.maxSessions,
@@ -492,14 +473,14 @@ function createMcpServer(id: string): McpServer {
   // ============================================================
 
   registerTool(
-    "open_workspace",
+    "open_workspace", "workspace",
     {
       title: "Open workspace",
       description: "Open a local project directory under CTM_ALLOWED_ROOTS. Returns a workspaceId you reuse across all other tools. Call this first.",
       inputSchema: {
         path: z.string().describe("Absolute path to a local project directory inside an allowed root."),
       },
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false },
       outputSchema: z.object({ result: z.string(), workspaceId: z.string(), root: z.string() }),
     },
     async ({ path }) => {
@@ -515,7 +496,7 @@ function createMcpServer(id: string): McpServer {
   // ============================================================
 
   registerTool(
-    "files",
+    "files", "files",
     {
       title: "Workspace files",
       description: "Inspect workspace files. action=list supports recursive=true + depth for a project tree; action=read/search/find cover text reading, content search, and filename glob search.",
@@ -523,6 +504,8 @@ function createMcpServer(id: string): McpServer {
         action: z.enum(["list", "read", "search", "find"]),
         workspaceId: z.string(),
         path: z.string().default(".").describe("Path relative to workspace root."),
+        startLine: z.number().int().refine(n => n !== 0, "startLine cannot be zero").optional().describe("For read, 1 is first line, -1 is last line; pass nextStartLine to continue."),
+        maxLines: z.number().int().min(1).max(2000).optional().describe("For read, page size (default 200 in paged mode)."),
         recursive: z.boolean().default(false).describe("For action=list, recursively render a project tree."),
         depth: z.number().int().min(1).max(5).default(3).describe("For recursive list, maximum directory depth."),
         pattern: z.string().optional().describe("Required for search/find."),
@@ -533,10 +516,10 @@ function createMcpServer(id: string): McpServer {
         include: z.string().optional().describe("For search, only include matching glob paths."),
         exclude: z.string().optional().describe("For search, exclude matching glob paths."),
       },
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false },
       outputSchema: filesOutputSchema,
     },
-    async ({ action, workspaceId, path, recursive, depth, pattern, caseSensitive, contextLines, maxMatches, maxResults, include, exclude }) => {
+    async ({ action, workspaceId, path, startLine, maxLines, recursive, depth, pattern, caseSensitive, contextLines, maxMatches, maxResults, include, exclude }) => {
       const { workspace, absolutePath } = await workspaces.resolveSafe(workspaceId, path);
       const displayPath = relativeDisplayPath(workspace.root, absolutePath);
 
@@ -558,6 +541,12 @@ function createMcpServer(id: string): McpServer {
       }
 
       if (action === "read") {
+        if (startLine !== undefined || maxLines !== undefined) {
+          const first = startLine ?? 1;
+          const { text, startLine: resolvedStart, nextStartLine } = await readFilePage(absolutePath, first, maxLines ?? 200,
+            Math.min(config.maxReadBytes, config.maxOutputBytes));
+          return textResult(text, { action, path: displayPath, startLine: resolvedStart ?? first, nextStartLine, truncated: nextStartLine !== undefined });
+        }
         const content = await readFileCapped(absolutePath, config.maxReadBytes);
         return textResult(content.text, { action, path: displayPath, truncated: content.truncated });
       }
@@ -593,7 +582,7 @@ function createMcpServer(id: string): McpServer {
   // ============================================================
 
   registerTool(
-    "git",
+    "git", "git",
     {
       title: "Local Git",
       description: "Inspect the local Git working tree. action=status runs git status --short; action=diff reviews staged/unstaged diffs. Remote GitHub operations belong in GitHub/gh tooling.",
@@ -605,7 +594,7 @@ function createMcpServer(id: string): McpServer {
         statOnly: z.boolean().default(false),
         maxBytes: z.number().int().positive().max(config.maxOutputBytes).default(config.maxOutputBytes),
       },
-      annotations: { readOnlyHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false },
       outputSchema: gitOutputSchema,
     },
     async ({ action, workspaceId, staged, path, statOnly, maxBytes }) => {
@@ -619,7 +608,7 @@ function createMcpServer(id: string): McpServer {
   // ============================================================
 
   registerTool(
-    "edit",
+    "edit", "edit",
     {
       title: "Edit files",
       description: "Preview or confirm bounded workspace edits. Use action=preview first; apply only with action=confirm and the returned actionId.",
@@ -671,11 +660,11 @@ function createMcpServer(id: string): McpServer {
   // ============================================================
 
   registerTool(
-    "exec",
+    "exec", "exec",
     {
       title: "Execute process",
       description: "Run or manage structured executables. In full mode, supports PowerShell -Command/-File with high-risk operation checks; action=read supports waitMs and untilText to avoid busy polling.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         action: z.enum(["run", "start", "read", "stop"]),
         workspaceId: z.string().optional().describe("Required for run/start."),
         command: z.string().optional().describe("Required for run/start."),
@@ -686,16 +675,15 @@ function createMcpServer(id: string): McpServer {
         processId: z.string().optional().describe("Required for read/stop."),
         waitMs: z.number().int().min(0).max(30000).optional().describe("For action=read, wait up to N ms for new output, untilText match, or process exit."),
         untilText: z.string().max(256).optional().describe("Literal, case-sensitive stdout/stderr substring; defaults waitMs to 5000."),
-        untilPattern: z.string().max(256).optional().describe("Deprecated. Plain legacy markers only; use untilText, not a regular expression."),
-      },
+      }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
       outputSchema: execOutputSchema,
     },
-    async ({ action, workspaceId, command, args, workingDirectory, timeoutSeconds, maxBytes, processId, waitMs, untilText, untilPattern }) => {
+    async ({ action, workspaceId, command, args, workingDirectory, timeoutSeconds, maxBytes, processId, waitMs, untilText }) => {
       if (action === "read" || action === "stop") {
         if (!processId) throw new ToolInputError(`processId is required for exec action=${action}.`);
         return action === "read"
-          ? managedProcessResult(await managedProcesses.read(processId, { waitMs, untilText, untilPattern }))
+          ? managedProcessResult(await managedProcesses.read(processId, { waitMs, untilText }))
           : managedProcessResult(managedProcesses.stop(processId));
       }
 
@@ -731,8 +719,8 @@ function createMcpServer(id: string): McpServer {
   // sqlite — schema/select/preview/confirm in one tool
   // ============================================================
 
-  registerTool(
-    "sqlite",
+  if (canUseSqlite) registerTool(
+    "sqlite", "sqlite",
     {
       title: "SQLite",
       description: "Allowlisted SQLite inspection and structured writes. action=schema/select are read-only; preview/confirm preserve the two-step write workflow.",
@@ -751,7 +739,6 @@ function createMcpServer(id: string): McpServer {
       outputSchema: sqliteOutputSchema,
     },
     async ({ action, dbPath, sql, params, limit, schemaTable, schemaOffset, change, actionId }) => {
-      if (!config.sqliteToolsEnabled) throw new ToolInputError("SQLite tools are disabled. Enable sqlite in config.json or CTM_SQLITE_TOOLS=1.");
       if (action === "schema") {
         const page = sqliteSchema(config, { dbPath, table: schemaTable, offset: schemaOffset, limit });
         return textResult(JSON.stringify(page), page);
@@ -782,8 +769,8 @@ function createMcpServer(id: string): McpServer {
   // web — search/fetch in one tool
   // ============================================================
 
-  registerTool(
-    "web",
+  if (config.webToolsEnabled) registerTool(
+    "web", "web",
     {
       title: "Web",
       description: "Configured public web access. action=search queries SearXNG; action=fetch retrieves public HTTP(S) while blocking private/local targets. Supports format=raw/text and render=static (default) or render=browser for JS-rendered pages.",
@@ -796,11 +783,10 @@ function createMcpServer(id: string): McpServer {
         render: z.enum(["static", "browser"]).default("static").describe("Fetch rendering mode: static HTTP GET (default) or headless browser for dynamic JS pages."),
         waitUntil: z.enum(["load", "domcontentloaded", "networkidle"]).default("networkidle").describe("For render=browser, navigation readiness condition."),
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
       outputSchema: webOutputSchema,
     },
     async ({ action, query, limit, url, format, render, waitUntil }) => {
-      if (!config.webToolsEnabled) throw new ToolInputError("Web tools are disabled. Enable web in config.json or CTM_WEB_TOOLS=1.");
       if (action === "search") {
         if (!query) throw new ToolInputError("query is required for web action=search.");
         const results = await webSearch(config, query, limit);
@@ -826,15 +812,15 @@ function createMcpServer(id: string): McpServer {
   );
 
   // ============================================================
-  // ui_inspect — read-only Windows UIA tree + screenshot inspection
+  // ui_inspect — Windows screenshot, optional UIA tree, and optional PNG export
   // ============================================================
 
   if (canInspectUi) {
     registerTool(
-      "ui_inspect",
+      "ui_inspect", "ui",
       {
         title: "Inspect Windows UI",
-        description: "Read-only Windows UI inspection: returns UIA control tree, visible window list, and screenshot (enabled by default; jpeg@1280px by default to save context, or png for lossless native physical pixels). Supports cropping by coordinates or by UIA automationId/elementName in window mode.",
+        description: "Primary Windows screenshot and inspection tool. Captures an image without a control tree by default. Set includeTree=true explicitly for controls, or mode=windows to list windows. Optional savePath creates a PNG in an open workspace without overwriting.",
         inputSchema: {
           mode: z.enum(["desktop", "monitor", "window", "region", "windows"]).default("desktop").describe("desktop/monitor/window/region inspect + capture; windows lists visible windows."),
           monitor: z.number().int().min(0).default(0),
@@ -847,23 +833,40 @@ function createMcpServer(id: string): McpServer {
           automationId: z.string().optional().describe("In window mode, crop around the matching UIA AutomationId control."),
           elementName: z.string().optional().describe("In window mode, crop around the matching UIA control Name substring."),
           includeScreenshot: z.boolean().optional().describe("Include image in response (default true for desktop/monitor/window/region, false for windows)."),
-          format: z.enum(["jpeg", "png"]).default("jpeg").describe("Image format: jpeg (compact default) or png (lossless native pixels by default)."),
+          format: z.enum(["jpeg", "png"]).optional().describe("Default JPEG; with savePath the format must be PNG and defaults to PNG."),
+          workspaceId: z.string().optional().describe("Required only for savePath."),
+          savePath: z.string().min(1).optional().describe("Create a new workspace-relative .png file in an existing directory."),
           quality: z.number().int().min(30).max(100).default(82).describe("JPEG quality (30-100)."),
           maxWidth: z.number().int().min(0).max(20000).optional().describe("Max image width in pixels; 0 disables resizing (defaults to 1280 for jpeg, 0 for png)."),
-          includeTree: z.boolean().optional().describe("Include Windows UIA control tree (default true except mode=windows)."),
+          includeTree: z.boolean().optional().describe("Include Windows UIA control tree; off unless explicitly true."),
           treeDepth: z.number().int().min(1).max(8).default(4).describe("Max UIA tree depth."),
           maxNodes: z.number().int().min(1).max(400).default(150).describe("Max UIA control nodes returned."),
         },
-        annotations: { readOnlyHint: true },
+        annotations: { readOnlyHint: false, destructiveHint: false },
         outputSchema: uiInspectOutputSchema,
       },
-      async (args) => {
-        const inspected = await inspectUi(args);
+      async ({ workspaceId, savePath, ...args }) => {
+        const output = savePath === undefined ? undefined : await resolveUiPngTarget(workspaceId, savePath, args);
+        const inspected = await inspectUi(output ? { ...args, format: "png", includeScreenshot: true } : args);
         const { imageData, mimeType, ...meta } = inspected;
-        const redactedSummary = redactText(formatInspectSummary(meta));
+        let savedPath: string | undefined;
+        if (output && workspaceId && savePath) {
+          if (!imageData || mimeType !== "image/png") throw new ToolInputError("No PNG was captured to save.");
+          const current = await workspaces.resolveSafe(workspaceId, savePath);
+          if (current.absolutePath !== output.absolutePath) throw new ToolInputError("Screenshot save location changed. Retry with a stable path.");
+          try {
+            await writeFile(current.absolutePath, Buffer.from(imageData, "base64"), { flag: "wx" });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ToolInputError("Screenshot destination already exists. Choose a new PNG path.");
+            throw error;
+          }
+          savedPath = relativeDisplayPath(current.workspace.root, current.absolutePath);
+        }
+        const redactedSummary = redactText(formatInspectSummary(meta) + (savedPath ? "\nSaved PNG: " + savedPath : ""));
         const structuredContent = redactValue({
           result: redactedSummary,
           ...meta,
+          ...(savedPath ? { savedPath } : {}),
         }) as Record<string, unknown>;
         const content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }> = [
           { type: "text", text: redactedSummary },
@@ -882,7 +885,7 @@ function createMcpServer(id: string): McpServer {
 
   if (canActUi) {
     registerTool(
-      "ui_act",
+      "ui_act", "ui",
       {
         title: "Act on Windows UI",
         description: "Execute a window-locked batch of UI actions (focus, click, double_click, right_click, move, drag, scroll, type, hotkey, wait) in full mode. Supports server-side DPI/imageWidth coordinate scaling and UIA control targeting, blocks dangerous OS shortcuts, and optionally returns a refreshed post-action ui_inspect.",
@@ -934,80 +937,6 @@ function createMcpServer(id: string): McpServer {
       },
     );
   }
-  // ============================================================
-  // screenshot — return desktop/window pixels directly to ChatGPT
-  // ============================================================
-
-  registerTool(
-    "screenshot",
-    {
-      title: "Screenshot",
-      description: "Capture the current Windows desktop, monitor, window, or region in physical pixels and return a PNG image. In window mode, optional x/y/width/height crop relative to the selected window. Title matches must be unique. Use only when asked to inspect UI. Optional savePath must be inside an open workspace.",
-      inputSchema: {
-        mode: z.enum(["desktop", "monitor", "window", "region"]).default("desktop"),
-        workspaceId: z.string().optional().describe("Required only when savePath is used."),
-        monitor: z.number().int().min(0).default(0),
-        windowTitle: z.string().optional().describe("For window mode, case-insensitive title substring."),
-        windowHandle: z.number().int().positive().optional().describe("For window mode, optional HWND as an integer."),
-        x: z.number().int().optional().describe("Physical pixels: absolute screen x for region; window-relative x for a window crop (default 0)."),
-        y: z.number().int().optional().describe("Physical pixels: absolute screen y for region; window-relative y for a window crop (default 0)."),
-        width: z.number().int().positive().max(20000).optional(),
-        height: z.number().int().positive().max(20000).optional(),
-        savePath: z.string().optional().describe("Optional workspace-relative PNG path. Omit to avoid writing a file."),
-      },
-      annotations: { readOnlyHint: false, destructiveHint: false },
-      outputSchema: screenshotOutputSchema,
-    },
-    async ({ mode, workspaceId, monitor, windowTitle, windowHandle, x, y, width, height, savePath }) => {
-      let absoluteSavePath: string | undefined;
-      let displaySavePath: string | undefined;
-      if (savePath) {
-        if (!workspaceId) throw new ToolInputError("workspaceId is required when screenshot savePath is used.");
-        const resolved = await workspaces.resolveSafe(workspaceId, savePath);
-        absoluteSavePath = resolved.absolutePath;
-        displaySavePath = relativeDisplayPath(resolved.workspace.root, resolved.absolutePath);
-      }
-
-      const shot = await captureScreenshot({
-        mode,
-        monitor,
-        windowTitle,
-        windowHandle,
-        x,
-        y,
-        width,
-        height,
-        savePath: absoluteSavePath,
-      });
-      const matchedWindowTitle = shot.windowTitle ? redactText(shot.windowTitle) : undefined;
-      const summary = [
-        `Captured ${mode} screenshot: ${shot.width}x${shot.height}`,
-        matchedWindowTitle ? `window: ${matchedWindowTitle}` : undefined,
-        displaySavePath ? `saved: ${displaySavePath}` : "saved: no (returned in-memory)",
-      ].filter(Boolean).join("\n");
-      const redactedSummary = redactText(summary);
-      const structuredContent = redactValue({
-        result: redactedSummary,
-        mode,
-        width: shot.width,
-        height: shot.height,
-        left: shot.left,
-        top: shot.top,
-        method: shot.method,
-        dpiMode: shot.dpiMode,
-        windowTitle: matchedWindowTitle,
-        savedPath: displaySavePath,
-      }) as Record<string, unknown>;
-      return {
-        content: [
-          { type: "text" as const, text: redactedSummary },
-          { type: "image" as const, data: shot.data, mimeType: shot.mimeType },
-        ],
-        structuredContent,
-      };
-    },
-  );
-
   return server;
 }
 
@@ -1052,6 +981,17 @@ async function gitDiffTool(
   });
 }
 
+async function resolveUiPngTarget(workspaceId: string | undefined, path: string, args: {
+  mode: string; format?: "jpeg" | "png"; includeScreenshot?: boolean;
+}) {
+  if (!workspaceId) throw new ToolInputError("workspaceId is required when ui_inspect savePath is used.");
+  if (!/\.png$/i.test(path)) throw new ToolInputError("ui_inspect savePath must end in .png.");
+  if (args.format === "jpeg" || args.includeScreenshot === false || args.mode === "windows") {
+    throw new ToolInputError("ui_inspect savePath requires a PNG capture mode with screenshots enabled.");
+  }
+  return workspaces.resolveSafe(workspaceId, path);
+}
+
 // --- Result helper ---
 
 function textResult(text: string, structuredContent: object = {}) {
@@ -1075,7 +1015,6 @@ function managedProcessResult(snapshot: ManagedProcessSnapshot) {
       `exit_code: ${snapshot.exitCode}`,
       `timed_out: ${snapshot.timedOut}`,
       snapshot.matchedText !== undefined ? "matched_text: " + snapshot.matchedText : undefined,
-      snapshot.matchedPattern !== undefined ? `matched_pattern: ${snapshot.matchedPattern}` : undefined,
       snapshot.waitedMs !== undefined ? `waited_ms: ${snapshot.waitedMs}` : undefined,
       snapshot.stdout ? `stdout:\n${snapshot.stdout}` : undefined,
       snapshot.stderr ? `stderr:\n${snapshot.stderr}` : undefined,
@@ -1089,7 +1028,6 @@ function managedProcessResult(snapshot: ManagedProcessSnapshot) {
       startedAt: snapshot.startedAt,
       finishedAt: snapshot.finishedAt,
       matchedText: snapshot.matchedText,
-      matchedPattern: snapshot.matchedPattern,
       waitedMs: snapshot.waitedMs,
       stdout: snapshot.stdout,
       stderr: snapshot.stderr,
@@ -1159,10 +1097,23 @@ app.all("/mcp", async (req, res) => {
   }
 });
 
-app.listen(config.port, config.host, () => {
+const listener = app.listen(config.port, config.host, () => {
   console.log(`chatgpt-codex-tools-mcp listening on http://${config.host}:${config.port}/mcp`);
   console.log(`allowed roots: ${config.allowedRoots.join(", ")}`);
   console.log(`access mode: ${config.accessMode}`);
   console.log(`HTTP Host guard: ${config.httpGuard.checkHost ? "enabled" : "disabled by configuration"}; Origin guard: enabled`);
   console.log("auth: no authentication (use only behind a private/local tunnel)");
 });
+
+let shuttingDown = false;
+function shutdown(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  listener.close();
+  void managedProcesses.shutdown().finally(() => process.exit(0));
+}
+if (process.platform === "win32") {
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+  process.on("SIGBREAK", shutdown);
+}

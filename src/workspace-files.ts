@@ -6,6 +6,7 @@ import { assertNotDenied, isInsideRoot, relativeDisplayPath } from "./paths.js";
 import { parseRipgrepOutputPath, normalizeRipgrepOutputLine } from "./ripgrep-output.js";
 import { runProcess } from "./process-runner.js";
 import { capText, truncateUtf8 } from "./text.js";
+import { ToolInputError } from "./diagnostics.js";
 
 const OMIT_DIRS = new Set(["node_modules", "dist", ".git"]);
 
@@ -80,6 +81,94 @@ export async function readFileCapped(path: string, maxBytes: number): Promise<{ 
     const truncated = info.size > received;
     return { text: (truncated ? truncateUtf8(buffer.subarray(0, received), received) : buffer.subarray(0, received).toString("utf8")) + (truncated ? "\n[file truncated]\n" : ""), truncated };
   } finally { await handle.close(); }
+}
+
+const LINE_SCAN_LIMIT = 32 * 1024 * 1024;
+
+/** Find a tail-relative line by scanning only the end of the already opened file. */
+async function findTailLine(
+  handle: import("node:fs/promises").FileHandle, size: number, requested: number,
+): Promise<{ offset: number; line: number }> {
+  const block = Buffer.alloc(Math.min(size, 64 * 1024));
+  const floor = Math.max(0, size - LINE_SCAN_LIMIT);
+  let boundaries = 0;
+  for (let end = size; end > floor;) {
+    const begin = Math.max(floor, end - block.length);
+    const length = end - begin;
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(block, read, length - read, begin + read);
+      if (bytesRead === 0) throw new ToolInputError("File changed while reading its tail; retry with the current file.");
+      read += bytesRead;
+    }
+    const chunk = block.subarray(0, length);
+    for (let i = length - 1; i >= 0;) {
+      const newline = chunk.lastIndexOf(10, i);
+      if (newline < 0) break;
+      const pos = begin + newline;
+      // A trailing LF terminates the last line, not an extra empty line.
+      if (pos !== size - 1 && ++boundaries === -requested) return { offset: pos + 1, line: requested };
+      i = newline - 1;
+    }
+    end = begin;
+  }
+  if (floor > 0) throw new ToolInputError("The requested tail page exceeds the 32 MiB scan limit. Start closer to the end.");
+  return { offset: 0, line: -(boundaries + 1) };
+}
+
+/** Read complete lines without buffering skipped lines or exceeding the response byte cap. */
+export async function readFilePage(
+  path: string, startLine: number, maxLines: number, maxBytes: number,
+): Promise<{ text: string; startLine?: number; nextStartLine?: number }> {
+  const handle = await open(path, "r");
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new ToolInputError("File read requires a regular file.");
+    if (info.size === 0) return { text: "" };
+
+    const tail = startLine < 0 ? await findTailLine(handle, info.size, startLine) : undefined;
+    const first = tail?.line ?? startLine;
+    const offset = tail?.offset ?? 0;
+    const parts: Buffer[] = [];
+    let completeParts = 0;
+    let bytes = 0;
+    let line = tail?.line ?? 1;
+    let scanned = 0;
+    const page = (nextStartLine?: number) => ({
+      text: Buffer.concat(parts.slice(0, completeParts)).toString("utf8"),
+      ...(tail ? { startLine: first } : {}),
+      nextStartLine,
+    });
+    const stream = handle.createReadStream({ autoClose: false, start: offset, end: Math.min(info.size, offset + LINE_SCAN_LIMIT) - 1 });
+    for await (const chunk of stream as AsyncIterable<Buffer>) {
+      scanned += chunk.length;
+      for (let offset = 0; offset < chunk.length;) {
+        const newline = chunk.indexOf(10, offset);
+        const end = newline < 0 ? chunk.length : newline + 1;
+        if (line >= first + maxLines) return page(line);
+        if (line >= first) {
+          if (bytes + end - offset > maxBytes) {
+            if (!completeParts) throw new ToolInputError("The first requested line exceeds the page byte limit. Narrow the file or use the legacy byte-limited read.");
+            return page(line);
+          }
+          parts.push(chunk.subarray(offset, end));
+          bytes += end - offset;
+          if (newline >= 0) completeParts = parts.length;
+        }
+        if (newline >= 0) line++;
+        offset = end;
+      }
+    }
+    if (scanned >= LINE_SCAN_LIMIT && info.size > offset + LINE_SCAN_LIMIT) {
+      if (completeParts && line >= first + maxLines) return page(line);
+      throw new ToolInputError("The requested line page exceeds the 32 MiB scan limit. Request fewer lines or narrow the file.");
+    }
+    // A file may end without a newline; its final line is still complete at EOF.
+    completeParts = parts.length;
+    return page();
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function searchTextFiles(

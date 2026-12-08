@@ -194,13 +194,17 @@ Streamable HTTP 端点现在采用无状态模式：每个请求都会创建新�
 | Exec | `exec` | 结构化执行；`full` 模式支持经风险检查的 PowerShell `-Command` / `-File`，Windows 包管理器使用 Node CLI。 |
 | SQLite | `sqlite` | 可选白名单数据库的 `schema`、`select`、`preview`、`confirm`。 |
 | Web | `web` | 可选 `search` 和公共 HTTP `fetch`。 |
-| Capture | `screenshot` | Windows 桌面、显示器、窗口或区域截图，直接返回 PNG 图片内容。 |
+| 桌面 | `ui_inspect` | Windows 截图和可选控件树，需要单独开启。 |
 
-上面 9 个工具仍默认列出。Web / SQLite 的对应操作需单独启用，可用 `local_status` 查看状态。
+所有可选功能关闭时列出 6 个工具。Web 开启才列出；SQLite 还需要白名单和 `node:sqlite`。用 `local_status` 查看实际可用项。
 
-Windows 可选 `ui_inspect`（读取界面控件树，可附截图）和 `ui_act`（向核对过的前台窗口发送输入，仅 full 模式可用）。分别使用 `ui.inspectEnabled` / `ui.actEnabled`，或 `CTM_UI_INSPECT` / `CTM_UI_ACT` 开启；默认都关闭，只在受信任的桌面和连接上启用。静态网页抓取不变，浏览器渲染在没有经过验证的独立网络隔离时不可用。
+Windows 可选 `ui_inspect`（截图，可附控件树）和 `ui_act`（向核对过的前台窗口发送输入，仅 full 模式可用）。分别使用 `ui.inspectEnabled` / `ui.actEnabled`，或 `CTM_UI_INSPECT` / `CTM_UI_ACT` 开启；默认都关闭，只在受信任的桌面和连接上启用。静态网页抓取不变，浏览器渲染在没有经过验证的独立网络隔离时不可用。
 
-`exec(action="read")` 支持 `waitMs`（最多 30,000 毫秒）和可选 `untilText`，在保留的标准输出或错误输出中区分大小写匹配文本。旧 `untilPattern` 只兼容普通标记，含标点的标记请改用 `untilText`；不再执行正则。
+`exec(action="read")` 支持 `waitMs`（最多 30,000 毫秒）和可选 `untilText`，在保留的标准输出或错误输出中区分大小写匹配文本。从 v0.7.x 升级后，将旧参数 `untilPattern` 改为字面匹配的 `untilText`。
+
+`files(action="read")` 可用 `startLine` 和 `maxLines` 分页：1 是首行，-1 是末行；文件未变化时用 `nextStartLine` 续读。向文件末尾定位的扫描上限为 32 MiB。
+
+Windows 的 `exec start` 由随包附带的启动器管理进程树。停止任务、正常退出或强制结束 MCP 时仅回收该树；客户端断线重连不会停止任务。长期任务应由 Windows 服务或任务计划运行。Windows 源码构建使用系统 .NET Framework 的 C# 编译器。
 
 SQLite 的 `schema` 分页返回。把 `nextOffset` 传给下一次的 `schemaOffset`，或用 `schemaTable` 查看单表或视图。超大的 SQL 定义会注明省略，不输出不完整的 SQL。
 
@@ -376,18 +380,18 @@ append         create          overwrite       rename         delete
 预览会返回 action id 和逐文件 diff。`edit` 的 `action="confirm"` 在应用前重新检查工作区和拒绝
 边界。文件批次不是事务性的，因此应保持批次较小并审阅完整预览。
 
-## 截图工具
+## Windows 截图：`ui_inspect`
 
-坐标和尺寸使用物理像素，并支持每显示器 DPI 感知。窗口模式可附带 `x/y/width/height` 在选定窗口内裁剪：x/y 为窗口左上角的相对偏移，默认 0；width/height 须同时提供。区域模式使用绝对屏幕坐标，可为负数。窗口标题匹配到多个窗口时，须指定 `windowHandle`。
+从 v0.8.0 起，以 `ui_inspect` 代替 `screenshot`。仅 Windows 可用，默认关闭。
+在可信连接上用 `ui.inspectEnabled` 或 `CTM_UI_INSPECT` 启用；不同时启用桌面输入。
+默认返回最大宽度 1280 的 JPEG，不读取控件树；无损原尺寸用
+`format:"png", maxWidth:0`，需要读取控件时显式传 `includeTree:true`。
 
-窗口截图独立使用 PrintWindow，不依赖屏幕 DC。结果包含 `method` 和 `dpiMode`。桌面无法访问、抓图调用失败会分别报错，并提供调用及 Win32 错误信息；不再将一般抓图失败一律解释为需要解锁。截图不会切换桌面、提升权限或绕过截图保护。
-
-
-`screenshot` 仅在 Windows 上提供，直接以 MCP 图片内容返回 PNG；默认不落盘。
-
-- `mode="window"` 可按窗口标题子串或 `windowHandle` 截图，使用 Windows `PrintWindow`，窗口被其他窗口遮挡时也可抓取。
-- `mode="desktop"`、`monitor`、`region` 抓取当前交互桌面。输入桌面不可访问、抓图调用失败会分别报错；调用成功时仍可能出现空白或受保护的应用内容，工具不根据像素颜色判断锁屏状态。
-- 可选 `savePath` 必须配合 `workspaceId`，路径仍受工作区边界和 deny 规则约束。
+- `desktop`、`monitor`、`window`、`region` 截取图像；`windows` 只列出窗口。
+- 使用物理像素坐标，窗口裁剪相对窗口左上角，屏幕区域坐标可为负。
+  窗口可按 `windowTitle` 或 `windowHandle` 选择；同名窗口用句柄。
+- `savePath` 要配合 `workspaceId`，在现有目录新建相对路径的 `.png`；不覆盖文件，不保存 JPEG。
+- 窗口抓图用 PrintWindow；受保护区域可能为空白。返回抓图方式和 DPI 信息，不绕过抓图保护。
 
 ## 安全规则
 

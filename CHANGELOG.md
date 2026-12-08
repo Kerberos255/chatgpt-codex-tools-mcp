@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.0
+
+- Replace the legacy screenshot tool with opt-in Windows ui_inspect. Image capture defaults to JPEG without a control tree; lossless PNG and workspace-relative, non-overwriting PNG export are supported.
+- Remove the obsolete exec.read untilPattern field. Use the literal, case-sensitive untilText instead. Managed Windows background tasks now close their own process trees on stop or when MCP exits, including forced service termination; client reconnects leave them running.
+- Add bounded files.read paging from the beginning or the end of a file. Disabled Web and unavailable or unconfigured SQLite are no longer advertised; applicable read-only tools explicitly declare non-destructive annotations.
+- Keep desktop input separately opt-in and full-mode only. Keep browser rendering fail-closed without verified network isolation.
+
 ## v0.7.0
 
 - Add separate opt-in Windows desktop inspection and actions; preserve the existing screenshot tool. The actions tool is available only in full mode.
