@@ -195,10 +195,11 @@ Streamable HTTP 端点现在采用无状态模式：每个请求都会创建新�
 | SQLite | `sqlite` | 可选白名单数据库的 `schema`、`select`、`preview`、`confirm`。 |
 | Web | `web` | 可选 `search` 和公共 HTTP `fetch`。 |
 | 桌面 | `ui_inspect` | Windows 截图和可选控件树，需要单独开启。 |
+| 桌面 | `ui_act` | 向核对过的 Windows 前台窗口发送输入；需使用 `full` 模式，并开启两个桌面开关。 |
 
 所有可选功能关闭时列出 6 个工具。Web 开启才列出；SQLite 还需要白名单和 `node:sqlite`。用 `local_status` 查看实际可用项。
 
-Windows 可选 `ui_inspect`（截图，可附控件树）和 `ui_act`（向核对过的前台窗口发送输入，仅 full 模式可用）。分别使用 `ui.inspectEnabled` / `ui.actEnabled`，或 `CTM_UI_INSPECT` / `CTM_UI_ACT` 开启；默认都关闭，只在受信任的桌面和连接上启用。静态网页抓取不变，浏览器渲染在没有经过验证的独立网络隔离时不可用。
+Windows 可选 `ui_inspect`（截图，可附控件树）和 `ui_act`（向核对过的前台窗口发送输入）。`ui_act` 仅在 `full` 模式下可用，且须同时开启 `ui.inspectEnabled` 和 `ui.actEnabled`（或对应的 `CTM_UI_INSPECT` 和 `CTM_UI_ACT`）。两个开关默认关闭；只开查看不会开启桌面输入。只在受信任的桌面和连接上启用。静态网页抓取不变，浏览器渲染在没有经过验证的独立网络隔离时不可用。
 
 `exec(action="read")` 支持 `waitMs`（最多 30,000 毫秒）和可选 `untilText`，在保留的标准输出或错误输出中区分大小写匹配文本。从 v0.7.x 升级后，将旧参数 `untilPattern` 改为字面匹配的 `untilText`。
 
@@ -249,6 +250,11 @@ CTM_ACCESS_MODE=full
 `config.example.json` 是公开模板。`config.json` 由用户生成或复制，仅供本机使用，
 并被 Git 忽略。
 
+MCP 服务启动时读取配置，不支持热加载。修改 `mcp.allowedRoots`、
+`CTM_ALLOWED_ROOTS` 或可选工具开关后，需重启 MCP 服务。只改允许根目录不需要重新配置隧道。
+重启后旧 `workspaceId` 会失效，重新调用 `open_workspace` 即可。如果新项目已在允许的根目录下，
+直接调用 `open_workspace`，不用改配置或重启。
+
 ```json
 {
   "mcp": {
@@ -257,8 +263,7 @@ CTM_ACCESS_MODE=full
     "allowedRoots": ["D:\\Projects"],
     "accessMode": "review",
     "maxReadBytes": 200000,
-    "maxOutputBytes": 200000,
-    "maxSessions": 128
+    "maxOutputBytes": 200000
   },
   "runtime": {
     "codexRuntimeRoot": "",
@@ -295,7 +300,6 @@ CTM_ACCESS_MODE=full
 | 访问模式 | `CTM_ACCESS_MODE` | `review` |
 | 拒绝规则覆盖 | `CTM_DENY_GLOBS` | 内置规则 |
 | 读取/输出上限 | `CTM_MAX_READ_BYTES`、`CTM_MAX_OUTPUT_BYTES` | `200000` |
-| MCP 会话上限 | `CTM_MAX_SESSIONS` | `128` |
 | Web 工具 | `CTM_WEB_TOOLS` | 关闭 |
 | 搜索后端 | `CTM_SEARCH_PROVIDER`、`CTM_SEARXNG_URL` | `none` |
 | Web 限制 | `CTM_WEB_MAX_BYTES`、`CTM_WEB_TIMEOUT_MS` | `200000`、`15000` |

@@ -200,13 +200,15 @@ The Streamable HTTP endpoint is stateless: each request gets a fresh transport a
 | SQLite | `sqlite` | Optional allowlisted `schema`, `select`, `preview`, `confirm`. |
 | Web | `web` | Optional `search` and public HTTP `fetch`. |
 | Desktop | `ui_inspect` | Opt-in Windows screenshots and optional control tree. |
+| Desktop | `ui_act` | Opt-in Windows input for a checked foreground window; requires `full` mode and both UI switches. |
 
 With optional features off, six tools are listed. Web is listed only when enabled;
 SQLite also requires an allowlist and `node:sqlite`. `local_status` shows what is available.
 
 Optional Windows desktop tools: `ui_inspect` captures screenshots and can include a UI Automation tree. `ui_act` sends input to a checked foreground window and is
-available only in full mode. Enable them separately via `ui.inspectEnabled` /
-`ui.actEnabled` (or `CTM_UI_INSPECT` / `CTM_UI_ACT`). Both default to off.
+available only in `full` mode when both `ui.inspectEnabled` and `ui.actEnabled`
+(or `CTM_UI_INSPECT` and `CTM_UI_ACT`) are enabled. Both switches default to off.
+Enabling inspection alone does not enable input.
 Enable only on a trusted desktop and connection. Static web fetch is unchanged;
 browser rendering is unavailable without a verified network-isolation backend.
 
@@ -267,6 +269,13 @@ CTM_ACCESS_MODE=full
 `config.example.json` is the public template. `config.json` is local, generated
 or copied by the user, and ignored by Git.
 
+The MCP server reads configuration at startup; it does not hot-reload. After
+changing `mcp.allowedRoots`, `CTM_ALLOWED_ROOTS`, or an optional tool switch,
+restart the MCP server. Changes to allowed roots alone do not require tunnel
+reconfiguration. Existing `workspaceId` values do not survive a restart; call
+`open_workspace` again. To open another project already under an allowed root,
+call `open_workspace` without changing the configuration or restarting.
+
 ```json
 {
   "mcp": {
@@ -275,8 +284,7 @@ or copied by the user, and ignored by Git.
     "allowedRoots": ["D:\\Projects"],
     "accessMode": "review",
     "maxReadBytes": 200000,
-    "maxOutputBytes": 200000,
-    "maxSessions": 128
+    "maxOutputBytes": 200000
   },
   "runtime": {
     "codexRuntimeRoot": "",
@@ -313,7 +321,6 @@ Common environment overrides:
 | Access mode | `CTM_ACCESS_MODE` | `review` |
 | Deny rules override | `CTM_DENY_GLOBS` | built-in deny list |
 | Read/output caps | `CTM_MAX_READ_BYTES`, `CTM_MAX_OUTPUT_BYTES` | `200000` |
-| MCP session cap | `CTM_MAX_SESSIONS` | `128` |
 | Web tools | `CTM_WEB_TOOLS` | disabled |
 | Search provider | `CTM_SEARCH_PROVIDER`, `CTM_SEARXNG_URL` | `none` |
 | Web limits | `CTM_WEB_MAX_BYTES`, `CTM_WEB_TIMEOUT_MS` | `200000`, `15000` |
