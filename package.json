@@ -1,6 +1,6 @@
 {
   "name": "chatgpt-codex-tools-mcp",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "A local Streamable HTTP MCP server providing constrained workspace tools and optional Web, SQLite, and Windows desktop capabilities for ChatGPT, Gemini, and other local MCP clients.",
   "repository": {
     "type": "git",

@@ -81,7 +81,15 @@ start-tailscale-mcp.cmd
 You can run `init-windows.cmd` again later to add the other tunnel; the existing launcher is preserved so both can coexist.
 
 - **OpenAI local state** lives under `tunnel\openai`. First-time setup asks for the OpenAI Tunnel ID when no matching local profile exists. At startup, the launcher reads `CONTROL_PLANE_API_KEY` from the environment, then `tunnel\openai\control-plane-api-key.txt` when present, or asks with a hidden prompt. Use a runtime key with **Tunnels Read + Use** permission for that tunnel rather than a tunnel-admin key.
-- **Tailscale local state** lives under `tunnel\tailscale`. The initializer generates `owner-password.txt` for the local OAuth approval page and stores OAuth state in the same directory.
+- **Tailscale local state** lives under `%LOCALAPPDATA%\CodexMcpAuth\tailscale`. The initializer generates `owner-password.txt` for the local OAuth approval page and stores OAuth state in the same directory.
+
+Starting in v0.8.1, the default Tailscale profile is private to your OS account. When upgrading from an older installation, stop the old OAuth gateway (and any watchdog that restarts it), then run the following from the new installation **before** starting the new gateway. Use `.` if you updated in place. If you used a non-default gateway port, set `CTM_TAILSCALE_GATEWAY_PORT` to that port first.
+
+```powershell
+node scripts/init-tailscale-oauth.mjs --migrate-from 'C:\path\to\previous-install'
+```
+
+The migration verifies both copies before removing the old files and refuses to overwrite different private storage. It preserves existing authorizations and token lifetimes; it does not revoke a previously exposed credential. The default directory is for one Tailscale OAuth profile per OS user. This protects workspace tools, not arbitrary processes running as the same user.
 
 ### 3. Start MCP and your tunnel
 
@@ -122,7 +130,7 @@ Create a custom MCP app using:
 https://<your-machine>.<your-tailnet>.ts.net/mcp
 ```
 
-Use OAuth discovery. When the approval page opens, enter the local Owner Password from `tunnel\tailscale\owner-password.txt`. First-time Funnel use requires tailnet permission plus MagicDNS/HTTPS; see [Tailscale's Funnel requirements](https://tailscale.com/docs/features/tailscale-funnel).
+Use OAuth discovery. When the approval page opens, enter the local Owner Password from `%LOCALAPPDATA%\CodexMcpAuth\tailscale\owner-password.txt`. First-time Funnel use requires tailnet permission plus MagicDNS/HTTPS; see [Tailscale's Funnel requirements](https://tailscale.com/docs/features/tailscale-funnel).
 
 #### Gemini — Tailscale Funnel
 
@@ -453,7 +461,7 @@ Pushing a tag that exactly matches `package.json`, such as `v0.8.0`, triggers th
 
 ### Authentication behavior is unexpected
 
-For OpenAI Secure MCP Tunnel, create or recreate the MCP app with **No Authentication**. For Tailscale Funnel, an OAuth authorization prompt is expected: use OAuth discovery and enter the Owner Password from `tunnel\tailscale\owner-password.txt`. Old app settings may retain a previous authentication choice.
+For OpenAI Secure MCP Tunnel, create or recreate the MCP app with **No Authentication**. For Tailscale Funnel, an OAuth authorization prompt is expected: use OAuth discovery and enter the Owner Password from `%LOCALAPPDATA%\CodexMcpAuth\tailscale\owner-password.txt`. Old app settings may retain a previous authentication choice.
 
 ### Path is outside allowed roots
 

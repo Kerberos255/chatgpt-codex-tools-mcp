@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import type { Config } from "./config.js";
-import { assertAllowedPath, assertRealWorkspacePath, isInsideRoot, resolveWorkspacePath, AccessDeniedError } from "./paths.js";
+import { assertAllowedPath, assertNotRuntimeSecret, assertRealWorkspacePath, isInsideRoot, resolveWorkspacePath, AccessDeniedError } from "./paths.js";
 
 export interface Workspace { id: string; root: string; }
 const MAX_WORKSPACES = 256;
@@ -15,6 +15,7 @@ export class WorkspaceRegistry {
     const stats = await stat(root);
     if (!stats.isDirectory()) throw new Error("Workspace path is not a directory.");
     const canonical = await realpath(root);
+    assertNotRuntimeSecret(canonical);
     const canonicalRoots = await Promise.all(this.config.allowedRoots.map(value => realpath(value).catch(() => value)));
     if (!canonicalRoots.some(value => isInsideRoot(canonical, value))) throw new AccessDeniedError("Workspace symlink escapes allowed roots.");
     const workspace = { id: `ws_${randomUUID()}`, root };

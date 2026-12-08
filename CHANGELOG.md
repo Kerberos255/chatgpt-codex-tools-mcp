@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.1
+
+- Move the default Tailscale OAuth password and authorization state into private per-user storage, outside MCP workspaces.
+- Reserve both legacy and new OAuth storage paths regardless of custom workspace exclusions. Provide an explicit, verified upgrade that preserves existing authorizations.
+- Token lifetimes and access modes are unchanged.
+
 ## v0.8.0
 
 - Replace the legacy screenshot tool with opt-in Windows ui_inspect. Image capture defaults to JPEG without a control tree; lossless PNG and workspace-relative, non-overwriting PNG export are supported.

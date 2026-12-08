@@ -81,7 +81,15 @@ start-tailscale-mcp.cmd
 以后可以再次运行 `init-windows.cmd` 补配另一种隧道；已有启动脚本会保留，两种入口可以共存。
 
 - **OpenAI 本地文件**放在 `tunnel\openai`。首次配置且本地无匹配 profile 时，`init-windows.cmd` 会询问 OpenAI Tunnel ID。启动时依次读取环境变量 `CONTROL_PLANE_API_KEY`、可选的 `tunnel\openai\control-plane-api-key.txt`，都没有时用隐藏输入询问。运行密钥应仅赋予该 Tunnel 的 **Tunnels Read + Use** 权限，不要用 Tunnel 管理员密钥替代长期运行密钥。
-- **Tailscale 本地文件**放在 `tunnel\tailscale`。初始化器会创建 OAuth 审批页使用的 `owner-password.txt`，OAuth 状态也保存在同一目录。
+- **Tailscale 本地文件**放在 `%LOCALAPPDATA%\CodexMcpAuth\tailscale`。初始化器会创建 OAuth 审批页使用的 `owner-password.txt`，OAuth 状态也保存在同一目录。
+
+从 v0.8.1 起，默认 Tailscale 配置保存在当前系统用户的私有目录。旧版升级时，先关闭旧 OAuth 网关和会自动重启它的守护程序，再在新安装目录执行下面的命令。原地升级可把旧目录写成 `.`；旧版用了非默认网关端口，请先把 `CTM_TAILSCALE_GATEWAY_PORT` 设为原来的端口。
+
+```powershell
+node scripts/init-tailscale-oauth.mjs --migrate-from 'C:\path\to\previous-install'
+```
+
+迁移会先验证复制一致，再移除旧文件，不覆盖不同的私有数据。现有授权和令牌有效期不变；迁移不会撤销此前已泄露的凭据。每个系统用户默认对应一个 Tailscale OAuth 配置。此保护适用于工作区工具，不限制以同一系统用户运行的任意进程。
 
 ### 3. 启动 MCP 与隧道
 
@@ -122,7 +130,7 @@ Tailscale Funnel 以前台方式运行（`HTTPS 443 → OAuth Gateway 3334 → M
 https://<你的机器名>.<你的tailnet>.ts.net/mcp
 ```
 
-使用 OAuth 自动发现。打开授权页后，输入本机 `tunnel\tailscale\owner-password.txt` 中的 Owner Password。首次启用 Funnel 可能需要 tailnet 权限并开启 MagicDNS / HTTPS，详见 [Tailscale Funnel 要求](https://tailscale.com/docs/features/tailscale-funnel)。
+使用 OAuth 自动发现。打开授权页后，输入本机 `%LOCALAPPDATA%\CodexMcpAuth\tailscale\owner-password.txt` 中的 Owner Password。首次启用 Funnel 可能需要 tailnet 权限并开启 MagicDNS / HTTPS，详见 [Tailscale Funnel 要求](https://tailscale.com/docs/features/tailscale-funnel)。
 
 #### Gemini — Tailscale Funnel
 
@@ -453,7 +461,7 @@ Pull Request 会在 Node.js 20 和 24 上运行 CI、启动 HTTP 服务做 smoke
 
 ### 身份验证行为不符合预期
 
-OpenAI Secure MCP Tunnel 应创建或重新创建 MCP 应用并选择 **No Authentication / 无身份验证**。Tailscale Funnel 出现 OAuth 授权页则是正常行为：使用 OAuth 自动发现，并输入 `tunnel\tailscale\owner-password.txt` 中的 Owner Password。旧应用设置可能仍保留此前的身份验证方式。
+OpenAI Secure MCP Tunnel 应创建或重新创建 MCP 应用并选择 **No Authentication / 无身份验证**。Tailscale Funnel 出现 OAuth 授权页则是正常行为：使用 OAuth 自动发现，并输入 `%LOCALAPPDATA%\CodexMcpAuth\tailscale\owner-password.txt` 中的 Owner Password。旧应用设置可能仍保留此前的身份验证方式。
 
 ### 路径超出允许范围
 
