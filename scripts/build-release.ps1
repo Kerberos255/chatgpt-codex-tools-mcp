@@ -39,6 +39,7 @@ try {
   $items = @(
     "dist",
     "src",
+    "native",
     "scripts",
     "test",
     "CHANGELOG.md",
@@ -60,6 +61,10 @@ try {
       throw "Release input is missing: $item"
     }
     Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
+  }
+
+  if (!(Test-Path -LiteralPath (Join-Path $stage "dist/ctm-win-job.exe") -PathType Leaf)) {
+    throw "Windows managed-process launcher is missing from the release package."
   }
 
   if (Test-Path -LiteralPath (Join-Path $stage "config.json")) {

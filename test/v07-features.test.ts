@@ -20,7 +20,6 @@ test("exec.read waits for untilText and returns early when matched", async () =>
     const snap = await store.read(started.id, { waitMs: 3_000, untilText: "SERVER_READY port=9999" });
     assert.equal(snap.matchedText, true);
     assert.match(snap.stdout, /SERVER_READY port=9999/);
-    assert.equal((await store.read(started.id, { untilPattern: "SERVER_READY" })).matchedPattern, true);
     assert.equal((await store.read(started.id, { waitMs: 0, untilText: "port=99.9" })).matchedText, false);
     assert.ok((snap.waitedMs ?? 0) < 2_500);
   } finally {
@@ -28,7 +27,7 @@ test("exec.read waits for untilText and returns early when matched", async () =>
   }
 });
 
-test("exec.read validates waitMs and rejects obsolete regex syntax", async () => {
+test("exec.read validates waitMs and literal marker length", async () => {
   const store = new ManagedProcessStore();
   const started = store.start({
     command: process.execPath,
@@ -39,8 +38,7 @@ test("exec.read validates waitMs and rejects obsolete regex syntax", async () =>
   });
   try {
     await assert.rejects(() => store.read(started.id, { waitMs: 31_000 }), /waitMs/);
-    await assert.rejects(() => store.read(started.id, { untilText: "a", untilPattern: "b" }), /untilText alone/);
-    await assert.rejects(() => store.read(started.id, { untilPattern: "[unclosed" }), /no longer accepts regular expressions/);
+    await assert.rejects(() => store.read(started.id, { untilText: "x".repeat(257) }), /256 characters/);
   } finally {
     store.stop(started.id);
   }
@@ -73,7 +71,8 @@ test("ui_inspect defaults keep screenshot on with compact jpeg@1280 and lossless
   assert.equal(desktopDefault.includeScreenshot, true);
   assert.equal(desktopDefault.format, "jpeg");
   assert.equal(desktopDefault.maxWidth, 1280);
-  assert.equal(desktopDefault.includeTree, true);
+  assert.equal(desktopDefault.includeTree, false);
+  assert.equal(validateUiInspect({ mode: "desktop", includeTree: true }).includeTree, true);
 
   const pngDefault = validateUiInspect({ mode: "window", windowHandle: 123, format: "png" });
   assert.equal(pngDefault.includeScreenshot, true);

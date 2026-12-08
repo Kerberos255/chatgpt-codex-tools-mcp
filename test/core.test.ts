@@ -176,9 +176,9 @@ test("CI and release workflows include validation and package gates", () => {
   assert.equal(release.includes("merge-base --is-ancestor"), true);
   assert.equal(release.includes("package version"), true);
   assert.equal(release.includes("build-release.ps1"), true);
-  const publishJob = release.split("  publish:")[1] ?? "";
-  assert.equal(publishJob.includes("actions/checkout@v7"), true);
-  assert.equal(publishJob.includes("actions/download-artifact@v8"), true);
+  assert.equal(release.includes("actions/checkout@v7"), true);
+  assert.ok(release.indexOf("Validate tag, package version, and main ancestry") < release.indexOf("Build release assets") && release.indexOf("Build release assets") < release.indexOf("Create GitHub Release"));
+  assert.doesNotMatch(release, /(?:upload|download)-artifact/);
   assert.equal(builder.includes("SHA256SUMS.txt"), true);
 });
 
@@ -197,14 +197,13 @@ test("server keeps the compact tools and opt-in desktop methods", () => {
     "web",
     "ui_inspect",
     "ui_act",
-    "screenshot",
   ]);
   for (const retired of [
     "list_dir", "read_file", "search_files", "find_files", "project_tree",
     "git_status", "git_diff", "preview_edit", "confirm_edit",
     "exec_process", "process_start", "process_read", "process_stop",
     "sqlite_status", "sqlite_schema", "sqlite_select", "sqlite_preview_change", "sqlite_confirm_change",
-    "web_status", "web_search", "web_fetch",
+    "web_status", "web_search", "web_fetch", "screenshot",
   ]) {
     assert.equal(tools.includes(retired), false, `${retired} must not remain exposed`);
   }
@@ -237,11 +236,12 @@ test("runtime messages and live docs use the compact tool vocabulary", () => {
   }
 });
 
-test("screenshot tool returns MCP image content and keeps Windows capture fallbacks", () => {
+test("ui_inspect returns MCP image content and keeps Windows capture fallbacks", () => {
   const server = readFileSync(join(repoRoot, "src", "server.ts"), "utf8");
   const screenshot = readFileSync(join(repoRoot, "src", "screenshot.ts"), "utf8");
   assert.match(server, /type:\s*["']image["']/);
-  assert.match(server, /mimeType:\s*shot\.mimeType/);
+  assert.match(server, /data:\s*imageData/);
+  assert.match(server, /flag:\s*"wx"/);
   const native = readFileSync(join(repoRoot, "src", "screenshot-native.ts"), "utf8");
   assert.match(native, /PrintWindow/);
   assert.match(native, /BitBlt/);
@@ -252,8 +252,8 @@ test("screenshot tool returns MCP image content and keeps Windows capture fallba
 test("all MCP tools declare output schemas", () => {
   const server = readFileSync(join(repoRoot, "src", "server.ts"), "utf8");
   const outputSchemas = [...server.matchAll(/^\s+outputSchema:/gm)];
-  assert.equal(outputSchemas.length, 11);
-  for (const name of ["localStatusOutputSchema", "filesOutputSchema", "gitOutputSchema", "editOutputSchema", "execOutputSchema", "sqliteOutputSchema", "webOutputSchema", "uiInspectOutputSchema", "uiActOutputSchema", "screenshotOutputSchema"]) {
+  assert.equal(outputSchemas.length, 10);
+  for (const name of ["localStatusOutputSchema", "filesOutputSchema", "gitOutputSchema", "editOutputSchema", "execOutputSchema", "sqliteOutputSchema", "webOutputSchema", "uiInspectOutputSchema", "uiActOutputSchema"]) {
     assert.equal(server.includes(name), true, `${name} must remain wired`);
   }
 });

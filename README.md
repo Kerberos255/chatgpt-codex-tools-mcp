@@ -199,21 +199,24 @@ The Streamable HTTP endpoint is stateless: each request gets a fresh transport a
 | Exec | `exec` | Structured `run` / `start` / `read` / `stop`, including guarded PowerShell commands in `full` mode. |
 | SQLite | `sqlite` | Optional allowlisted `schema`, `select`, `preview`, `confirm`. |
 | Web | `web` | Optional `search` and public HTTP `fetch`. |
-| Capture | `screenshot` | Windows `desktop`, `monitor`, `window`, or `region` capture; returns PNG image content directly. |
+| Desktop | `ui_inspect` | Opt-in Windows screenshots and optional control tree. |
 
-The nine tools above remain available by default. Web and SQLite actions require
-their respective configuration; `local_status` shows the current configuration.
+With optional features off, six tools are listed. Web is listed only when enabled;
+SQLite also requires an allowlist and `node:sqlite`. `local_status` shows what is available.
 
-Optional Windows desktop tools: `ui_inspect` reads the UI Automation tree and can
-return a screenshot. `ui_act` sends input to a checked foreground window and is
+Optional Windows desktop tools: `ui_inspect` captures screenshots and can include a UI Automation tree. `ui_act` sends input to a checked foreground window and is
 available only in full mode. Enable them separately via `ui.inspectEnabled` /
 `ui.actEnabled` (or `CTM_UI_INSPECT` / `CTM_UI_ACT`). Both default to off.
 Enable only on a trusted desktop and connection. Static web fetch is unchanged;
 browser rendering is unavailable without a verified network-isolation backend.
 
 With `exec(action="read")`, use `waitMs` (up to 30,000) and optional `untilText` for a
-case-sensitive substring of retained stdout or stderr. Legacy `untilPattern` accepts
-plain markers only; use `untilText` for punctuation. Neither field executes a regex.
+case-sensitive literal substring of retained stdout or stderr. Replace old `untilPattern`
+arguments with `untilText` when upgrading from v0.7.x.
+
+`files(action="read")` accepts `startLine` (1 is the first line; -1 is the last) and `maxLines`. Continue with `nextStartLine` while the file is unchanged. Tail scanning is bounded to 32 MiB.
+
+On Windows the packaged native launcher owns each `exec start` process tree. Normal or forced MCP exit and explicit stop clean up that tree; a client reconnect does not stop it. Use Windows Services or Task Scheduler for jobs that must outlive MCP. Windows source builds use the system .NET Framework C# compiler.
 
 SQLite `schema` returns a bounded page. Pass `nextOffset` as `schemaOffset` to
 continue, or specify `schemaTable` to focus on one table or view. Oversized SQL
@@ -401,18 +404,22 @@ The preview returns an action id and per-file diffs. `edit` with `action="confir
 rechecks workspace and deny boundaries before applying the batch. File batches are not
 transactional, so keep related edits small and review the entire preview.
 
-## Screenshot tool
+## Windows screenshots with `ui_inspect`
 
-All coordinates and dimensions use physical pixels with per-monitor DPI awareness. For `window` mode, optional `x/y/width/height` crop inside the selected window: x/y are window-relative offsets (default 0); width and height are required together. For `region`, x/y are absolute screen coordinates and may be negative. Ambiguous window-title matches require `windowHandle`.
+`ui_inspect` replaces `screenshot` in v0.8.0. It is off by default.
+Enable `ui.inspectEnabled` or `CTM_UI_INSPECT` on a trusted connection. This does
+not enable desktop input (`ui_act`). Capture defaults to JPEG, maximum width
+1280, without the control tree. Use `format:"png", maxWidth:0` for lossless native
+size or request `includeTree:true` explicitly to inspect controls.
 
-Window capture uses PrintWindow independently of the screen DC. Results include `method` and `dpiMode`. Desktop access failures and capture-call failures have separate errors with method and Win32 details. Capture does not switch desktops, elevate privileges or bypass capture protection.
-
-
-`screenshot` is available on Windows and returns PNG pixels directly as MCP image content. By default it does not write a file.
-
-- `mode="window"` accepts a case-insensitive `windowTitle` substring or a `windowHandle`; it uses Windows `PrintWindow`, so it can capture a window even when it is obscured.
-- `mode="desktop"`, `monitor`, and `region` capture the current interactive desktop. Unavailable input desktops and failed capture calls produce separate errors. Successful calls may still contain blank or protected application content; pixel colors do not establish desktop lock state.
-- Optional `savePath` is workspace-relative, requires `workspaceId`, and still passes the normal workspace and deny-path checks.
+- `desktop`, `monitor`, `window`, and `region` are image capture modes; `windows` lists windows.
+- Coordinates are physical pixels. Window crops use window-relative x/y; region
+  coordinates are screen-relative and may be negative. Window mode accepts
+  `windowTitle` or `windowHandle` (use the latter for ambiguous matches).
+- `savePath` with `workspaceId` writes a new workspace-relative `.png` in an
+  existing directory. It cannot overwrite an existing file or use JPEG.
+- Window capture uses PrintWindow; protected content may appear blank. The
+  result reports the capture method and DPI mode without bypassing protection.
 
 ## Security rules
 
