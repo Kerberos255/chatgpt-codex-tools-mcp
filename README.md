@@ -2,9 +2,9 @@
 
 # chatgpt-codex-tools-mcp
 
-A local MCP server that gives **ChatGPT** and **Gemini** a constrained, Codex-style toolbox for working with your own projects.
+A local Streamable HTTP MCP server for **ChatGPT**, **Gemini**, and other local MCP clients — providing a constrained workspace toolbox with optional Web, SQLite, and Windows desktop tools.
 
-The model handles reasoning; this server provides workspace-scoped file reading and search, Git inspection, preview-before-confirm edits, shell-free structured process execution, and optional Web, SQLite, and Windows desktop tools.
+The client handles reasoning; this server provides workspace-scoped file reading and search, Git inspection, preview-before-confirm edits, shell-free structured process execution, and opt-in Web, SQLite, and Windows desktop capabilities.
 
 > Community project; not affiliated with OpenAI, Codex, or Google.
 >
@@ -15,7 +15,7 @@ The model handles reasoning; this server provides workspace-scoped file reading 
 ## Highlights
 
 - **Stateless local HTTP MCP** at `http://127.0.0.1:3333/mcp` — existing chats keep working across MCP restarts
-- **Two client/tunnel paths** — OpenAI Secure MCP Tunnel for ChatGPT, or Tailscale Funnel + local OAuth Gateway for ChatGPT and Gemini
+- **Flexible client access** — direct local Streamable HTTP for compatible local MCP clients, plus one-click OpenAI Secure MCP Tunnel (ChatGPT) and Tailscale Funnel + local OAuth Gateway (ChatGPT & Gemini)
 - **Strict workspace boundaries** via `CTM_ALLOWED_ROOTS` plus built-in deny rules for common private files and sensitive paths
 - **Preview-then-confirm writes** for multi-file edits and structured SQLite updates
 - **Shell-free process execution** with structured `command` + `args[]`, time/output caps, and managed background process trees
@@ -26,7 +26,7 @@ The model handles reasoning; this server provides workspace-scoped file reading 
 
 - Node.js 20 or newer for the core server (Node.js 24 recommended)
 - npm
-- ChatGPT with custom MCP apps / connectors in Developer Mode (availability depends on plan and workspace policy) and/or Gemini with custom Connected Apps
+- A Streamable HTTP MCP client: ChatGPT (custom MCP apps / connectors in Developer Mode, depending on plan and workspace policy), Gemini (custom Connected Apps), or any local MCP client connecting to `http://127.0.0.1:3333/mcp`
 - OpenAI `tunnel-client` for the OpenAI Secure MCP Tunnel path, or Tailscale for the Funnel path
 - SQLite tools require a runtime with `node:sqlite` support (Node.js 22.5+; Node.js 24+ recommended)
 
@@ -40,6 +40,8 @@ Choose the tunnel path that matches your client before initializing:
 | --- | --- | --- | --- | --- |
 | **OpenAI Secure MCP Tunnel** | ChatGPT | Private OpenAI tunnel | Tunnel ID + Runtime API key (No Auth on local MCP) | ChatGPT-only setup without public ingress |
 | **Tailscale Funnel** | ChatGPT, Gemini | Public HTTPS 443 -> local OAuth Gateway `3334` | OAuth discovery + local Owner Password | Connecting Gemini, or sharing one endpoint across ChatGPT and Gemini |
+
+> Other Streamable HTTP MCP clients can connect directly to `http://127.0.0.1:3333/mcp` on the same machine without a tunnel. The bundled Tailscale OAuth Gateway allowlists ChatGPT, Gemini, and loopback redirect URIs.
 
 ### 1. Get the project
 
@@ -156,6 +158,12 @@ npm start
 Core server settings are read from `config.json` and environment variables. Windows launcher-only settings under `runtime`, `proxy`, and `environment` are applied by `scripts/start-mcp.ps1`. Environment variables and explicit PowerShell parameters take precedence over matching `config.json` values. Without a config file, conservative defaults are used.
 
 ## Connection path
+
+Direct local path (same machine):
+
+```text
+Local MCP client -> http://127.0.0.1:3333/mcp -> allowed local workspaces
+```
 
 OpenAI path:
 

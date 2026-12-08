@@ -1,7 +1,7 @@
 {
   "name": "chatgpt-codex-tools-mcp",
   "version": "0.8.0",
-  "description": "Codex-style local workspace tools exposed to ChatGPT through MCP.",
+  "description": "A local Streamable HTTP MCP server providing constrained workspace tools and optional Web, SQLite, and Windows desktop capabilities for ChatGPT, Gemini, and other local MCP clients.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Kerberos255/chatgpt-codex-tools-mcp.git"

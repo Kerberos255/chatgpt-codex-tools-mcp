@@ -2,9 +2,9 @@
 
 # chatgpt-codex-tools-mcp
 
-这是一个本地 MCP 服务，为 **ChatGPT** 和 **Gemini** 提供受约束的 Codex 风格项目工具箱。
+这是一个本地 Streamable HTTP MCP 服务，面向 **ChatGPT**、**Gemini** 及其他本地 MCP 客户端，提供受约束的工作区工具箱，并可选扩展 Web、SQLite 与 Windows 桌面工具。
 
-模型负责推理；本服务负责限定工作区的文件读取与搜索、Git 检查、预览后确认的编辑、无 Shell 的结构化进程执行，以及可选的 Web、SQLite 和 Windows 桌面工具。
+客户端负责推理；本服务提供限定工作区的文件读取与搜索、Git 检查、预览后确认的编辑、无 Shell 的结构化进程执行，以及按需开启的 Web、SQLite 和 Windows 桌面能力。
 
 > 社区项目，不隶属于 OpenAI、Codex 或 Google。
 >
@@ -15,7 +15,7 @@
 ## 主要功能
 
 - **无状态本地 HTTP MCP**：监听 `http://127.0.0.1:3333/mcp`，MCP 重启后旧对话窗口仍可继续调用
-- **双隧道接入路径**：通过 OpenAI Secure MCP Tunnel 连接 ChatGPT，或通过 Tailscale Funnel + 本地 OAuth Gateway 连接 ChatGPT 与 Gemini
+- **多客户端接入**：兼容的本地 MCP 客户端可直连本地 Streamable HTTP；同时提供 OpenAI Secure MCP Tunnel（ChatGPT）和 Tailscale Funnel + 本地 OAuth Gateway（ChatGPT / Gemini）一键远程入口
 - **严格工作区边界**：通过 `CTM_ALLOWED_ROOTS` 限定目录，内置常见私密文件与敏感路径拒绝规则
 - **预览-确认写入**：多文件编辑与结构化 SQLite 修改均需先预览、再确认
 - **无 Shell 结构化执行**：采用 `command` + `args[]` 传参，带超时/输出上限及后台进程树托管
@@ -26,7 +26,7 @@
 
 - 核心服务需要 Node.js 20 或更高版本（推荐 Node.js 24）
 - npm
-- 支持 Developer Mode 自定义 MCP 应用 / 连接器的 ChatGPT（可用性取决于套餐与工作区策略），和/或支持自定义关联应用的 Gemini
+- 支持 Streamable HTTP 的 MCP 客户端：ChatGPT（Developer Mode 自定义 MCP 应用 / 连接器，可用性取决于套餐与工作区策略）、Gemini（自定义关联应用），或本机直连 `http://127.0.0.1:3333/mcp` 的其他本地 MCP 客户端
 - OpenAI Secure MCP Tunnel 路径使用 OpenAI `tunnel-client`；Funnel 路径使用 Tailscale
 - SQLite 工具需要支持 `node:sqlite` 的运行时（Node.js 22.5+；推荐 Node.js 24+）
 
@@ -40,6 +40,8 @@ Windows 下，`scripts/start-mcp.ps1` 会先采用显式 PowerShell 参数，再
 | --- | --- | --- | --- | --- |
 | **OpenAI Secure MCP Tunnel** | ChatGPT | OpenAI 私有隧道 | Tunnel ID + Runtime API Key（本地 MCP 无认证） | 仅接 ChatGPT、不想开放公网入口 |
 | **Tailscale Funnel** | ChatGPT、Gemini | 公网 HTTPS 443 → 本地 OAuth Gateway `3334` | OAuth 自动发现 + 本地 Owner Password | 连接 Gemini，或同一套入口同时给 ChatGPT 和 Gemini 用 |
+
+> 其他支持 Streamable HTTP 的本地 MCP 客户端可直接连接本机 `http://127.0.0.1:3333/mcp`，无需隧道。内置的 Tailscale OAuth Gateway 回调白名单仅放行 ChatGPT、Gemini 及本地回环地址。
 
 ### 1. 获取项目
 
@@ -156,6 +158,12 @@ npm start
 核心服务设置直接读取 `config.json` 与环境变量。`runtime`、`proxy`、`environment` 下的 Windows 启动器专用设置由 `scripts/start-mcp.ps1` 应用；环境变量和显式 PowerShell 参数优先于 `config.json` 中的对应值。没有配置文件时，会使用保守默认值。
 
 ## 连接路径
+
+本地直连路径（同机客户端）：
+
+```text
+本地 MCP 客户端 → http://127.0.0.1:3333/mcp → 仅允许的本地工作区
+```
 
 OpenAI 路径：
 
