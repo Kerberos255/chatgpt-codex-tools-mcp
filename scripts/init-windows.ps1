@@ -276,7 +276,7 @@ exit /b 0
 "@
   Set-Content -LiteralPath (Join-Path $projectRoot "start-tailscale-mcp.cmd") -Value $launcher -Encoding ASCII
   Write-Host "Created start-tailscale-mcp.cmd"
-  Write-Host "Owner Password file: tunnel\tailscale\owner-password.txt"
+  Write-Host "Owner Password file: %LOCALAPPDATA%\CodexMcpAuth\tailscale\owner-password.txt"
 }
 
 Write-Step "Configure allowed workspace roots"

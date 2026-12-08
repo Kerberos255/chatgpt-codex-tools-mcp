@@ -1,6 +1,7 @@
 import { ToolInputError } from "./diagnostics.js";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { assertNotRuntimeSecret } from "./paths.js";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -590,6 +591,8 @@ function resolveAllowedDb(config: Config, dbPath?: string): string {
     throw new Error(`SQLite database is not in CTM_SQLITE_ALLOWED_DBS: ${target}`);
   }
   if (!existsSync(target)) throw new Error(`SQLite database does not exist: ${target}`);
+  assertNotRuntimeSecret(target);
+  assertNotRuntimeSecret(realpathSync(target));
   return target;
 }
 

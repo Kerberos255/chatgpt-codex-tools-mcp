@@ -12,8 +12,21 @@ export function isInsideRoot(path: string, root: string): boolean {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
+/** Reserved OAuth runtime storage is never part of a workspace. */
+export function assertNotRuntimeSecret(path: string): void {
+  const parts = resolve(path).split(/[\\/]/).map(part => part.split(":")[0].replace(/[ .]+$/, "").toLowerCase());
+  const leaf = parts.at(-1);
+  if (parts.includes("codexmcpauth") ||
+      parts.some((part, i) => part === "tunnel" && parts[i + 1] === "tailscale") ||
+      leaf === ".tailscale-owner-token" || leaf === ".tailscale-oauth-token-state.json" ||
+      leaf === ".tailscale-oauth-token-state.json.tmp") {
+    throw new AccessDeniedError("OAuth runtime storage is not available to workspace tools.");
+  }
+}
+
 export function assertAllowedPath(path: string, allowedRoots: string[]): string {
   const candidate = resolve(path);
+  assertNotRuntimeSecret(candidate);
   if (!allowedRoots.some(root => isInsideRoot(candidate, root))) {
     throw new AccessDeniedError("Path is outside allowed roots.");
   }
@@ -34,6 +47,7 @@ export function relativeDisplayPath(root: string, path: string): string {
 const denyMatcherCache = new WeakMap<string[], GlobMatcher>();
 const denyDirectoryMatcherCache = new WeakMap<string[], GlobMatcher>();
 export function assertNotDenied(path: string, workspaceRoot: string, denyGlobs: string[]): void {
+  assertNotRuntimeSecret(path);
   let matcher = denyMatcherCache.get(denyGlobs);
   if (!matcher) {
     matcher = createGlobMatcher(denyGlobs.join(","), { matchBasename: true });

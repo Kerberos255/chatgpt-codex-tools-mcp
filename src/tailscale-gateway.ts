@@ -18,8 +18,11 @@ const listenHost = process.env.CTM_TAILSCALE_GATEWAY_HOST || "127.0.0.1";
 const listenPort = Number(process.env.CTM_TAILSCALE_GATEWAY_PORT || 3334);
 const targetHost = process.env.CTM_TAILSCALE_TARGET_HOST || "127.0.0.1";
 const targetPort = Number(process.env.CTM_TAILSCALE_TARGET_PORT || 3333);
-const ownerTokenPath = resolve(projectRoot, process.env.CTM_TAILSCALE_OWNER_TOKEN_FILE || "tunnel/tailscale/owner-password.txt");
-const statePath = resolve(projectRoot, process.env.CTM_TAILSCALE_OAUTH_STATE_FILE || "tunnel/tailscale/oauth-state.json");
+if (!process.env.CTM_TAILSCALE_OWNER_TOKEN_FILE || !process.env.CTM_TAILSCALE_OAUTH_STATE_FILE) {
+  throw new Error("OAuth runtime storage paths are required. Start the gateway via its launcher.");
+}
+const ownerTokenPath = resolve(projectRoot, process.env.CTM_TAILSCALE_OWNER_TOKEN_FILE);
+const statePath = resolve(projectRoot, process.env.CTM_TAILSCALE_OAUTH_STATE_FILE);
 const ownerToken = readFileSync(ownerTokenPath, "utf8").trim();
 if (ownerToken.length < 24) throw new Error("Tailscale Owner Password file is missing or too short; run the initializer first");
 

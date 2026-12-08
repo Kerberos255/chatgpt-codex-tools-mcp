@@ -161,7 +161,9 @@ test("Windows tunnel bootstrap keeps public entry points minimal", () => {
   assert.equal(initializer.includes("watch-tailscale-mcp.ps1"), false);
   assert.equal(initializer.includes("watch-openai-tunnel.ps1"), false);
   assert.equal(openaiStarter.includes("pending-update"), true);
-  assert.equal(tailscaleGateway.includes("tunnel/tailscale/owner-password.txt"), true);
+  assert.ok(tailscaleGateway.includes("OAuth runtime storage paths are required"));
+  const gatewayLauncher = readFileSync(join(repoRoot, "scripts", "start-tailscale-oauth-gateway.mjs"), "utf8");
+  assert.ok(gatewayLauncher.includes('resolve(authHome, "owner-password.txt")'));
   for (const retired of ["start-all.cmd", "start-mcp.cmd", "start-tunnel.cmd"]) {
     assert.equal(releaseBuilder.includes(`\"${retired}\"`), false);
   }
